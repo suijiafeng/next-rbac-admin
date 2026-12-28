@@ -11,16 +11,25 @@ import { seedExamRows } from '../lib/exam/seed-db';
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('🌱 开始初始化 RBAC 数据...');
-
-  const { superAdminRole, adminRole, userRole } = await prisma.$transaction(
-    tx => initialRoles(tx),
-    { isolationLevel: 'Serializable' },
-  );
-
-  /**
-   * 4. 创建默认用户
-   */
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production') {
+    throw new Error('生产环境禁止导入演示账号。新库请使用 npm run db:bootstrap。');
+  }
+  if (!process.env.DATABASE_URL) throw new Error('请设置 DATABASE_URL。');
+  const host = new URL(process.env.DATABASE_URL).hostname;
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(host) && process.env.RBAC_DEMO_DATABASE !== 'true') {
+    throw new Error('演示数据库须在本地运行。独立演示环境可显式设置 RBAC_DEMO_DATABASE=true。');
+  }
+  const { superAdminRole, adminRole, userRole } = await prisma.$transaction(async tx => {
+    const mode = await tx.systemSetting.findUnique({ where: { key: 'initialization_mode' } });
+    if (mode && mode.value !== 'demo') throw new Error('此数据库已初始化正式账号，不能导入演示数据。');
+    if (!mode) {
+      if (await tx.user.count() && process.env.RBAC_DEMO_DATABASE !== 'true') {
+        throw new Error('此库已有用户。仅旧版演示库可设置 RBAC_DEMO_DATABASE=true 继续。');
+      }
+      await tx.systemSetting.create({ data: { key: 'initialization_mode', value: 'demo' } });
+    }
+    return initialRoles(tx);
+  }, { isolationLevel: 'Serializable' });
 
   const hashedPassword = await bcrypt.hash('123456', 10);
 
@@ -45,13 +54,13 @@ async function main() {
     where: {
       userId_roleId: {
         userId: superAdminUser.id,
-        roleId: superAdminRole!.id,
+        roleId: superAdminRole.id,
       },
     },
     update: {},
     create: {
       userId: superAdminUser.id,
-      roleId: superAdminRole!.id,
+      roleId: superAdminRole.id,
     },
   });
 
@@ -73,13 +82,13 @@ async function main() {
     where: {
       userId_roleId: {
         userId: adminUser.id,
-        roleId: adminRole!.id,
+        roleId: adminRole.id,
       },
     },
     update: {},
     create: {
       userId: adminUser.id,
-      roleId: adminRole!.id,
+      roleId: adminRole.id,
     },
   });
 
@@ -101,19 +110,16 @@ async function main() {
     where: {
       userId_roleId: {
         userId: normalUser.id,
-        roleId: userRole!.id,
+        roleId: userRole.id,
       },
     },
     update: {},
     create: {
       userId: normalUser.id,
-      roleId: userRole!.id,
+      roleId: userRole.id,
     },
   });
 
-  /**
-   * 4.1 创建更多测试用户数据
-   */
   const testUsers = [
     // 管理员用户
     { username: 'manager1', nickname: '张经理', email: 'manager1@company.com', role: 'ADMIN', status: 1 },
@@ -164,28 +170,22 @@ async function main() {
       where: {
         userId_roleId: {
           userId: testUser.id,
-          roleId: roleToAssign!.id,
+          roleId: roleToAssign.id,
         },
       },
       update: {},
       create: {
         userId: testUser.id,
-        roleId: roleToAssign!.id,
+        roleId: roleToAssign.id,
       },
     });
   }
 
-  console.log('✅ 测试用户数据创建完成 (18个用户)');
-
-  /**
-   * 5. 创建系统设置
-   */
   const systemSettings = [
     { key: 'site_name', value: 'Next RBAC Admin' },
     { key: 'site_description', value: '基于 Next.js 的管理后台演示' },
     { key: 'admin_email', value: 'admin@example.com' },
-    { key: 'allow_registration', value: 'true' },
-    { key: 'default_user_status', value: '1' },
+    { key: 'allow_register', value: 'false' },
   ];
 
   for (const setting of systemSettings) {
@@ -196,12 +196,7 @@ async function main() {
     });
   }
 
-  console.log('✅ 系统设置初始化完成');
-
-  /**
-   * 6. 创建示例反馈数据（仅当当前没有任何反馈时）
-   *    数据自底向上流动：USER 的反馈 ADMIN + SUPER_ADMIN 可见；ADMIN 的反馈仅 SUPER_ADMIN 可见
-   */
+  // 普通用户的反馈由管理员查看，管理员的反馈仅对超级管理员可见。
   const feedbackCount = await prisma.feedback.count();
   if (feedbackCount === 0) {
     await prisma.feedback.createMany({
@@ -243,12 +238,8 @@ async function main() {
         },
       ],
     });
-    console.log('✅ 示例反馈数据创建完成 (3 条)');
   }
 
-  /**
-   * 7. 权限治理：示例数据
-   */
   // 示例变更请求（仅当为空时）
   const changeRequestCount = await prisma.changeRequest.count();
   if (changeRequestCount === 0) {
@@ -290,7 +281,6 @@ async function main() {
         },
       });
     }
-    console.log('✅ 示例变更请求创建完成');
   }
 
   // 示例临时授权（仅当为空时）
@@ -301,9 +291,9 @@ async function main() {
     if (dev3) {
       // 生效中的临时授权：同步补一条 ADMIN 的 UserRole，使权限与展示一致
       await prisma.userRole.upsert({
-        where: { userId_roleId: { userId: dev3.id, roleId: adminRole!.id } },
+        where: { userId_roleId: { userId: dev3.id, roleId: adminRole.id } },
         update: {},
-        create: { userId: dev3.id, roleId: adminRole!.id },
+        create: { userId: dev3.id, roleId: adminRole.id },
       });
       await prisma.tempGrant.create({
         data: {
@@ -337,32 +327,16 @@ async function main() {
         },
       });
     }
-    console.log('✅ 示例临时授权创建完成');
   }
 
   await seedExamRows(prisma);
-  console.log('✅ 培训考试演示试卷与作答记录已写入数据库（已有审批状态不会被覆盖）');
-
-  console.log('🎉 RBAC 初始化完成！');
-  console.log('');
-  console.log('📋 默认用户账户:');
-  console.log('   超级管理员: super_admin / 123456');
-  console.log('   管理员: admin / 123456');
-  console.log('   普通用户: user / 123456');
-  console.log('');
-  console.log('� 已创建 21 个测试用户 (包括3个默认用户 + 18个测试用户)');
-  console.log('   - 管理员用户: 4个 (包括默认admin)');
-  console.log('   - 普通用户: 17个 (包括默认user)');
-  console.log('   - 禁用用户: 3个 (用于测试状态筛选)');
-  console.log('');
-  console.log('🔗 访问地址: http://localhost:3000');
-  console.log('💡 建议: 使用 admin 或 super_admin 账户登录测试用户管理功能');
+  console.log('演示数据已就绪。登录方式见 README 的本地运行说明。');
 }
 
 main()
   .catch((e) => {
-    console.error('❌ 初始化失败:', e);
-    process.exit(1);
+    console.error(e instanceof Error && e.constructor === Error ? e.message : '演示初始化失败，请检查数据库与迁移状态。');
+    process.exitCode = 1;
   })
   .finally(async () => {
     await prisma.$disconnect();

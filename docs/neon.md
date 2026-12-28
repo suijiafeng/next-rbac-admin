@@ -12,14 +12,12 @@ DIRECT_URL="postgresql://user:password@host.region.aws.neon.tech/neondb?sslmode=
 - `DATABASE_URL`：应用运行时连接地址，推荐使用 Neon pooler 地址。
 - `DIRECT_URL`：Prisma 迁移、`db push` 等结构变更操作使用的直连地址。
 
-如果 `prisma/schema.prisma` 配置了 `directUrl = env("DIRECT_URL")`，则本地和部署环境都需要配置 `DIRECT_URL`。
+当前 Prisma 配置只读取 `DATABASE_URL`。在发布任务中把已设置的直连地址传给迁移命令，应用进程仍使用连接池地址。
 
 ## 常用命令
 
 ```bash
-npm run db:generate
-npm run db:push
-npm run db:migrate
+DATABASE_URL="${DIRECT_URL:?请先设置数据库直连地址}" npm run db:deploy
 ```
 
-生产环境执行迁移时，优先使用直连地址，避免通过连接池执行 DDL。
+该命令只应用仓库已有的版本迁移。生产库无需运行演示脚本。首次安装见 [正式环境首次安装](../README.md#正式环境首次安装)。

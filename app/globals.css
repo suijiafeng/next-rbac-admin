@@ -3,10 +3,9 @@
 @tailwind utilities;
 
 /* ============================================================
- * Design Tokens —— 数据密集型企业风（明色）
+ * 浅色主题
  * ============================================================ */
 :root {
-  /* 浅色表面回到原来的冷调 slate，强调色是 #1677ff。 */
   --bg-layout: #f4f6f8;
   --bg-container: #ffffff;
   --bg-elevated: #ffffff;
@@ -159,78 +158,6 @@ a {
   padding: 24px;
 }
 
-.login-wrap::before,
-.login-wrap::after,
-.login-blob3,
-.auth-particles {
-  display: none;
-}
-
-.login-wrap::before {
-  width: 520px;
-  height: 520px;
-  background: radial-gradient(circle at 30% 30%, #6366f1, #8b5cf6 45%, transparent 70%);
-  top: -120px;
-  left: -100px;
-  animation: float1 14s ease-in-out infinite;
-}
-
-.login-wrap::after {
-  width: 560px;
-  height: 560px;
-  background: radial-gradient(circle at 60% 40%, #06b6d4, #3b82f6 50%, transparent 72%);
-  right: -120px;
-  bottom: -160px;
-  animation: float2 18s ease-in-out infinite;
-}
-
-.login-blob3 {
-  position: absolute;
-  top: 40%;
-  left: 50%;
-  z-index: 0;
-  width: 420px;
-  height: 420px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 50%, #ec4899, #f43f5e 55%, transparent 72%);
-  filter: blur(90px);
-  opacity: 0.4;
-  animation: float3 16s ease-in-out infinite;
-}
-
-@keyframes float1 {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-
-  50% {
-    transform: translate(80px, 60px) scale(1.15);
-  }
-}
-
-@keyframes float2 {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-
-  50% {
-    transform: translate(-90px, -50px) scale(1.1);
-  }
-}
-
-@keyframes float3 {
-  0%,
-  100% {
-    transform: translate(-50%, 0) scale(1);
-  }
-
-  50% {
-    transform: translate(-40%, -40px) scale(1.2);
-  }
-}
-
 .glass-card {
   position: relative;
   z-index: 1;
@@ -241,18 +168,6 @@ a {
   border-radius: 8px;
   background: var(--bg-container);
   box-shadow: var(--shadow-card);
-}
-
-@keyframes cardIn {
-  from {
-    opacity: 0;
-    transform: translateY(24px) scale(0.97);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 .glass-logo {
@@ -461,56 +376,12 @@ a {
   color: var(--text-secondary);
 }
 
-.auth-particles {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.auth-particle {
-  position: absolute;
-  bottom: -10px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #a5b4fc 0%, #6366f1 60%, transparent 100%);
-  box-shadow: 0 0 8px 2px rgba(139, 92, 246, 0.6);
-  opacity: 0;
-  animation-name: particleRise;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-}
-
-@keyframes particleRise {
-  0% {
-    opacity: 0;
-    transform: translateY(0) translateX(0) scale(0.6);
-  }
-
-  10% {
-    opacity: 0.9;
-  }
-
-  50% {
-    transform: translateY(-55vh) translateX(calc(var(--drift) * 0.5)) scale(1);
-  }
-
-  90% {
-    opacity: 0.7;
-  }
-
-  100% {
-    opacity: 0;
-    transform: translateY(-108vh) translateX(var(--drift)) scale(0.5);
-  }
-}
-
 .page-tabs-scroll::-webkit-scrollbar {
   display: none;
 }
 
 /* ============================================================
- * 全局滚动条美化（数据密集风：细而克制）
+ * 滚动条
  * ============================================================ */
 ::-webkit-scrollbar {
   width: 6px;
@@ -603,13 +474,6 @@ a {
   }
 }
 
-/* ============================================================
- * 管理页视觉精修 —— 在既有"数据密集风"上做克制的质感提升
- *   原则：保持紧凑密度不变，只增强「层级感 / 利落感 / 跟手感」
- *   作用域：仅后台内容区（.ant-layout-content），不影响登录页与侧栏
- * ============================================================ */
-
-/* 1) 卡片：用上已定义却闲置的阴影令牌，从「平铺融底」升级为「轻浮起的表面」 */
 .ant-layout-content .ant-card {
   box-shadow: var(--shadow-card);
   border: 1px solid var(--border-base);
@@ -624,12 +488,10 @@ a {
   box-shadow: var(--shadow-card);
 }
 
-/* 2) 卡片标题：略增字重，标题与正文的层级更分明 */
 .ant-layout-content .ant-card-head-title {
   font-weight: 600;
 }
 
-/* 3) 数字统一等宽（tabular-nums）：统计值 / 分页 / 表格内数字竖向对齐，更专业利落 */
 .ant-layout-content .ant-statistic-content,
 .ant-layout-content .ant-table,
 .ant-layout-content .ant-pagination {
@@ -637,7 +499,6 @@ a {
   font-feature-settings: 'tnum';
 }
 
-/* 4) 表头字重更稳；行高亮过渡更顺滑（扫读体验更好） */
 .ant-layout-content .ant-table-thead > tr > th {
   font-weight: 600;
 }
@@ -645,14 +506,11 @@ a {
   transition: background 0.18s ease;
 }
 
-/* 5) 主按钮：叠一道与品牌色呼应的极轻投影，从「贴纸感」变「实体感」
- *    仅限内容区，登录页的渐变按钮不受影响（不同 DOM 子树，选择器不命中） */
 .ant-layout-content .ant-btn-primary:not(:disabled),
 .ant-layout-content .ant-btn-primary:not(:disabled):hover {
   box-shadow: none;
 }
 
-/* 6) 标签圆角与整体令牌统一（细节一致性） */
 .ant-layout-content .ant-tag {
   border-radius: var(--radius-sm);
 }

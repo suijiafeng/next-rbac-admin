@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   Button,
@@ -25,6 +25,7 @@ import { request } from '@/lib/request';
 import { usePermission } from '@/hooks/usePermission';
 import { PERMISSIONS } from '@/constants/permission';
 import { formatDateTime } from '@/lib/format';
+import type { PageResponse } from '@/types/request';
 import { roleChanges, type RolePermissions } from '@/lib/role-changes';
 import styles from './approvals-content.module.css';
 import {
@@ -100,6 +101,9 @@ export default function ApprovalsContent() {
   const [scope, setScope] = useState<'todo' | 'mine'>(canApprove ? 'todo' : 'mine');
   const [roles, setRoles] = useState<RolePermissions>({});
   const [list, setList] = useState<ChangeRequestItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [expanded, setExpanded] = useState<number>();
@@ -111,74 +115,82 @@ export default function ApprovalsContent() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [users, setUsers] = useState<UserOption[]>([]);
+  const [query, setQuery] = useState('');
+  const [selectedUser, setSelectedUser] = useState<UserOption>();
+  const [userError, setUserError] = useState('');
+  const [searching, setSearching] = useState(false);
   const [form] = Form.useForm<RequestForm>();
-  const selectedUserId = Form.useWatch('targetUserId', form);
   const selectedToRole = Form.useWatch('toRole', form);
+  const fromRolePreview = selectedUser?.role;
 
-  const loadStats = useCallback(async () => {
-    try {
-      const res = await request<GovStats>('/api/governance/stats');
-      setStats(res.data);
-    } catch {
-      // 指标加载失败不阻塞主流程
-    }
-  }, []);
-
-  const refresh = useCallback(async () => {
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setLoadError('');
+    setList([]);
     setExpanded(undefined);
     setDecision(undefined);
     setDecisionError('');
-    setLoadError('');
-    setLoading(true);
-    try {
-      const res = await request<{ list: ChangeRequestItem[]; rolePermissions: RolePermissions }>('/api/change-requests', {
-        params: { scope, pageSize: 100 },
-      });
-      setRoles(res.data.rolePermissions ?? {});
-      setList(res.data.list);
-      loadStats();
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : '无法读取申请');
-    } finally {
-      setLoading(false);
-    }
-  }, [scope, loadStats]);
+    request<PageResponse<ChangeRequestItem> & { rolePermissions: RolePermissions }>('/api/change-requests', {
+      params: { scope, page, pageSize: 10 }, signal,
+    }).then(({ data }) => {
+      if (signal.aborted) return;
+      setRoles(data.rolePermissions ?? {});
+      setTotal(data.total);
+      if (!data.list.length && page > 1) setPage(Math.max(1, Math.ceil(data.total / 10)));
+      else setList(data.list);
+    }).catch((error) => {
+      if (!signal.aborted) setLoadError(error instanceof Error ? error.message : '无法读取申请');
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [scope, page, revision]);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    const controller = new AbortController();
+    request<GovStats>('/api/governance/stats', { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setStats(data); })
+      .catch(() => { if (!controller.signal.aborted) setStats(null); });
+    return () => controller.abort();
+  }, [revision]);
 
-  const openModal = async () => {
-    form.resetFields();
-    setSubmitError('');
-    setOpen(true);
-    try {
-      const res = await request<{ list: UserOption[] }>('/api/users', {
-        params: { pageSize: 100 },
-      });
-      // 仅允许对非超管发起变更
-      setUsers(res.data.list.filter((u) => u.role !== 'SUPER_ADMIN'));
-    } catch {
-      setUsers([]);
-      setSubmitError('无法读取用户列表');
-    }
-  };
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setSearching(true);
+    setUserError('');
+    setUsers([]);
+    const timer = setTimeout(() => {
+      request<PageResponse<UserOption>>('/api/users', {
+        params: { username: query.trim(), pageSize: 100 }, signal,
+      }).then(({ data }) => {
+        if (!signal.aborted) setUsers(data.list.filter((u) => u.role !== 'SUPER_ADMIN'));
+      }).catch((e) => {
+        if (!signal.aborted) setUserError(e instanceof Error ? e.message : '无法读取用户列表');
+      }).finally(() => { if (!signal.aborted) setSearching(false); });
+    }, query ? 200 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [open, query]);
 
-  const fromRolePreview = users.find((u) => u.id === selectedUserId)?.role;
+  const refresh = () => setRevision((value) => value + 1);
 
   const submit = async (values: RequestForm) => {
-    if (submitting || !fromRolePreview || fromRolePreview === values.toRole) return;
+    if (submitting || searching || !fromRolePreview || selectedUser?.id !== values.targetUserId || fromRolePreview === values.toRole) return;
     setSubmitting(true);
     setSubmitError('');
     try {
       await request('/api/change-requests', {
         method: 'POST',
-        data: { type: 'ASSIGN_ROLE', ...values, reason: values.reason?.trim() },
+        data: { type: 'ASSIGN_ROLE', expectedUsername: selectedUser.username, ...values, reason: values.reason?.trim() },
       });
       message.success('已提交角色变更申请');
       setOpen(false);
-      if (scope !== 'mine') setScope('mine');
-      else refresh();
+      setPage(1);
+      setScope('mine');
+      refresh();
     } catch (e) {
       setSubmitError(e instanceof Error ? e.message : '未能提交申请，请重试');
     } finally {
@@ -280,7 +292,14 @@ export default function ApprovalsContent() {
       variant="borderless"
       title="审批中心"
       extra={
-        <Button type="primary" icon={<PlusOutlined />} disabled={deciding || !hasPermission(PERMISSIONS.CHANGE_SUBMIT) || !hasPermission(PERMISSIONS.USER_VIEW)} onClick={openModal}>
+        <Button type="primary" icon={<PlusOutlined />} disabled={deciding || !hasPermission(PERMISSIONS.CHANGE_SUBMIT) || !hasPermission(PERMISSIONS.USER_VIEW)} onClick={() => {
+          form.resetFields();
+          setSelectedUser(undefined);
+          setSubmitError('');
+          setQuery('');
+          setUsers([]);
+          setOpen(true);
+        }}>
           发起角色变更
         </Button>
       }
@@ -298,7 +317,7 @@ export default function ApprovalsContent() {
       )}
       <Tabs
         activeKey={scope}
-        onChange={(k) => setScope(k as 'todo' | 'mine')}
+        onChange={(k) => { setPage(1); setScope(k as 'todo' | 'mine'); }}
         items={tabItems.map((item) => ({ ...item, disabled: deciding }))}
       />
       {loadError ? (
@@ -313,7 +332,7 @@ export default function ApprovalsContent() {
           scroll={compact ? undefined : { x: 800 }}
           size={compact ? 'small' : 'middle'}
           locale={{ emptyText: loading ? '正在读取申请' : scope === 'todo' ? '暂无待审批的申请' : '还没有提交过申请' }}
-          pagination={{ pageSize: 10, disabled: deciding, hideOnSinglePage: true, showSizeChanger: false }}
+          pagination={{ current: page, total, pageSize: 10, onChange: setPage, disabled: deciding, hideOnSinglePage: true, showSizeChanger: false }}
           expandable={{
             expandRowByClick: true,
             columnWidth: 48,
@@ -341,7 +360,7 @@ export default function ApprovalsContent() {
         open={open}
         onCancel={() => { if (!submitting) setOpen(false); }}
         onOk={() => form.submit()}
-        okButtonProps={{ disabled: !fromRolePreview || !selectedToRole || selectedToRole === fromRolePreview }}
+        okButtonProps={{ disabled: searching || !fromRolePreview || !selectedToRole || selectedToRole === fromRolePreview }}
         cancelButtonProps={{ disabled: submitting }}
         closable={!submitting}
         okText="提交审批"
@@ -350,15 +369,23 @@ export default function ApprovalsContent() {
         destroyOnHidden
       >
         <Form form={form} layout="vertical" autoComplete="off" onFinish={submit} disabled={submitting}>
+          {userError && <Alert type="error" message={userError} />}
           <Form.Item
             label="目标用户"
             name="targetUserId"
             rules={[{ required: true, message: '请选择用户' }]}
           >
             <Select
+              onChange={(id) => {
+                setSelectedUser(users.find((user) => user.id === id));
+                form.resetFields(['toRole']);
+              }}
               showSearch
-              placeholder="选择要变更角色的用户"
-              optionFilterProp="label"
+              placeholder="输入用户名搜索"
+              filterOption={false}
+              onSearch={setQuery}
+              loading={searching}
+              notFoundContent={searching ? '正在查找用户' : '没有匹配的用户'}
               options={users.map((u) => ({
                 value: u.id,
                 label: `${u.username}（当前：${roleLabel(u.role)}）`,
@@ -387,7 +414,7 @@ export default function ApprovalsContent() {
           )}
 
           <Form.Item label="变更理由" name="reason">
-            <Input.TextArea rows={3} placeholder="简要说明变更原因（便于审批与审计回溯）" />
+            <Input.TextArea rows={3} placeholder="例如，接手门店运营，需要维护员工账号" />
           </Form.Item>
           {submitError && <Alert type="error" message={submitError} />}
         </Form>

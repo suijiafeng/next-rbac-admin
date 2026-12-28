@@ -4,104 +4,88 @@ import { PERMISSIONS } from '@/constants/permission';
 import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
 import { writeAuditLog } from '@/lib/audit-log';
 import { roleLabel } from '@/lib/governance';
+import { resolveRoleFromNames } from '@/lib/user-role';
 
 export const dynamic = 'force-dynamic';
 
-interface RouteContext {
-  params: { id: string };
-}
-
-/**
- * 应用一次角色变更：降为普通用户时同时移除自定义角色。
- * 复刻项目原有 PATCH /api/users/[id]/role 的事务写法，仅在"审批通过"时调用。
- */
-async function applyRoleAssignment(userId: number, roleName: 'ADMIN' | 'USER') {
-  const targetRole = await prisma.role.findUnique({ where: { name: roleName } });
-  if (!targetRole) {
-    throw new Error('目标角色不存在');
-  }
-  await prisma.$transaction([
-    prisma.userRole.deleteMany({
-      where: { userId, role: { name: roleName === 'USER' ? { not: 'SUPER_ADMIN' } : { in: ['ADMIN', 'USER'] } } },
-    }),
-    prisma.userRole.upsert({
-      where: { userId_roleId: { userId, roleId: targetRole.id } },
-      update: {},
-      create: { userId, roleId: targetRole.id },
-    }),
-  ]);
-}
-
-export async function POST(request: Request, context: RouteContext) {
+export async function POST(request: Request, context: { params: { id: string } }) {
   try {
     const { user: actor } = await requirePermission(PERMISSIONS.CHANGE_APPROVE);
-
     const id = Number(context.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return apiError('变更 ID 不合法', 400);
-    }
+    if (!Number.isSafeInteger(id) || id <= 0) return apiError('申请编号无效', 400);
 
-    const body = await request.json();
-    const decision = body?.decision as 'approve' | 'reject';
-    if (!['approve', 'reject'].includes(decision)) {
-      return apiError('decision 只能是 approve 或 reject', 400);
-    }
+    const body = await request.json().catch(() => null);
+    const decision = body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') return apiError('请选择批准或驳回', 400);
+    const approve = decision === 'approve';
 
-    const cr = await prisma.changeRequest.findUnique({ where: { id } });
-    if (!cr) {
-      return apiError('变更请求不存在', 404);
-    }
-    if (cr.status !== 'PENDING') {
-      return apiError('该变更请求已处理', 409);
-    }
+    return await prisma.$transaction(async (tx) => {
+      const cr = await tx.changeRequest.findUnique({ where: { id } });
+      if (!cr) return apiError('找不到这条申请', 404);
+      if (cr.status !== 'PENDING') return apiError('这条申请已处理', 409);
 
-    if (decision === 'reject') {
-      await prisma.changeRequest.update({
-        where: { id },
+      let roleId: number | undefined;
+      if (approve) {
+        if (cr.type !== 'ASSIGN_ROLE' || !['ADMIN', 'USER'].includes(cr.toRole) ||
+            !['ADMIN', 'USER'].includes(cr.fromRole) || cr.fromRole === cr.toRole) {
+          return apiError('角色变更无效，请驳回后重新申请', 409);
+        }
+        const user = await tx.user.findUnique({
+          where: { id: cr.targetUserId },
+          select: { username: true, userRoles: { select: { role: { select: { name: true } } } } },
+        });
+        if (!user) return apiError('目标用户已不存在', 404);
+        if (user.username !== cr.targetUsername) return apiError('用户名已变更，请核对账号后重新申请', 409);
+        // 临时管理员和常驻管理员使用同一个角色关联，回收任务会移除这条关联。
+        const grant = await tx.tempGrant.findFirst({
+          where: { userId: cr.targetUserId, status: 'ACTIVE' },
+          select: { id: true },
+        });
+        if (grant) return apiError('请先在临时授权页回收该用户的临时权限', 409);
+        const current = resolveRoleFromNames(user.userRoles.map(({ role }) => role.name));
+        if (current !== cr.fromRole) return apiError('用户角色已变化，请核对并重新申请', 409);
+        const role = await tx.role.findUnique({ where: { name: cr.toRole } });
+        if (!role) return apiError('目标角色已不存在', 409);
+        roleId = role.id;
+      }
+
+      // 只有成功将待审批记录改为终态的请求才能写入角色和审计。
+      const updated = await tx.changeRequest.updateMany({
+        where: { id, status: 'PENDING' },
         data: {
-          status: 'REJECTED',
+          status: approve ? 'APPROVED' : 'REJECTED',
           decidedById: actor.id,
           decidedByUsername: actor.username,
           decidedAt: new Date(),
         },
       });
+      if (updated.count !== 1) return apiError('这条申请已处理', 409);
+
+      if (roleId !== undefined) {
+        const userId = cr.targetUserId;
+        await tx.userRole.deleteMany({
+          where: { userId, role: { name: cr.toRole === 'USER' ? { not: 'SUPER_ADMIN' } : { in: ['ADMIN', 'USER'] } } },
+        });
+        await tx.userRole.upsert({
+          where: { userId_roleId: { userId, roleId } },
+          update: {},
+          create: { userId, roleId },
+        });
+      }
       await writeAuditLog({
-        actorId: actor.id,
-        actorUsername: actor.username,
-        action: 'change.reject',
-        targetType: 'user',
-        targetId: cr.targetUserId,
-        targetLabel: cr.targetUsername,
+        actorId: actor.id, actorUsername: actor.username,
+        action: approve ? 'change.approve' : 'change.reject',
+        targetType: 'user', targetId: cr.targetUserId, targetLabel: cr.targetUsername,
         detail: { from: cr.fromRole, to: cr.toRole, changeRequestId: cr.id },
-      });
-      return apiSuccess(true, '已驳回');
-    }
-
-    // approve：先应用变更，再标记状态并留痕
-    if (cr.type === 'ASSIGN_ROLE' && (cr.toRole === 'ADMIN' || cr.toRole === 'USER')) {
-      await applyRoleAssignment(cr.targetUserId, cr.toRole);
-    }
-    await prisma.changeRequest.update({
-      where: { id },
-      data: {
-        status: 'APPROVED',
-        decidedById: actor.id,
-        decidedByUsername: actor.username,
-        decidedAt: new Date(),
-      },
-    });
-    await writeAuditLog({
-      actorId: actor.id,
-      actorUsername: actor.username,
-      action: 'change.approve',
-      targetType: 'user',
-      targetId: cr.targetUserId,
-      targetLabel: cr.targetUsername,
-      detail: { from: cr.fromRole, to: cr.toRole, changeRequestId: cr.id },
-    });
-
-    return apiSuccess(true, `已通过并生效：${cr.targetUsername} → ${roleLabel(cr.toRole)}`);
+      }, tx);
+      return apiSuccess(true, approve
+        ? cr.targetUsername + ' 已变更为' + roleLabel(cr.toRole)
+        : '已驳回 ' + cr.targetUsername + ' 的角色变更申请');
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
-    return handleApiError(error, '处理审批失败', 'POST /api/change-requests/[id]/decision error');
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2034') {
+      return apiError('审批状态已变化，请刷新后核对', 409);
+    }
+    return handleApiError(error, '审批失败，请刷新后核对结果', 'POST /api/change-requests/[id]/decision error');
   }
 }

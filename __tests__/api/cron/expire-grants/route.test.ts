@@ -25,6 +25,13 @@ afterEach(() => {
 });
 
 describe('GET /api/cron/expire-grants', () => {
+  it('数据库故障返回明确失败，不向客户端暴露内部详情', async () => {
+    mockExpire.mockRejectedValueOnce(new Error('database detail'));
+    const res = await call('http://localhost/api/cron/expire-grants', { authorization: `Bearer ${SECRET}` });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ code: 1, data: null, message: '回收临时授权失败' });
+  });
+
   it('未配置 CRON_SECRET 时拒绝且不执行回收', async () => {
     delete process.env.CRON_SECRET;
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});

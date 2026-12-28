@@ -1,43 +1,74 @@
 import { prisma } from '@/lib/prisma';
 import { writeAuditLog } from '@/lib/audit-log';
 
-/**
- * 移除某用户的某个（临时提升的）角色。
- * 仅用于临时授权回收：授予时只针对"用户当前不具备的角色"，故回收时直接删除是安全的。
- */
-export async function removeUserRole(userId: number, roleName: string) {
-  const role = await prisma.role.findUnique({ where: { name: roleName } });
-  if (!role) return;
-  await prisma.userRole.deleteMany({ where: { userId, roleId: role.id } });
-}
+type Reclaim = { source: 'expiry'; cutoff: Date } | { source: 'manual'; actor: { id: number; username: string } };
 
-/**
- * 扫描所有到期的临时授权并自动回收：
- * 移除提升的角色 → 置为 EXPIRED → 写一条 temp.expire 审计（actor 记为 system）。
- * 被 GET /api/temp-grants（懒回收）与 /api/cron/expire-grants（定时兜底）复用。
- * 权限是否生效不依赖这里：鉴权读取时会忽略已过期的 ACTIVE 授权。
- */
-export async function expireDueGrants(): Promise<number> {
-  const due = await prisma.tempGrant.findMany({
-    where: { status: 'ACTIVE', expiresAt: { lt: new Date() } },
-  });
+export async function reclaimGrant(id: number, request: Reclaim) {
+  return prisma.$transaction(async tx => {
+    const grant = await tx.tempGrant.findUnique({ where: { id } });
+    if (!grant) return 'missing';
+    if (grant.status !== 'ACTIVE') return 'ended';
 
-  for (const grant of due) {
-    await removeUserRole(grant.userId, grant.grantedRole);
-    await prisma.tempGrant.update({
-      where: { id: grant.id },
-      data: { status: 'EXPIRED', revokedAt: new Date() },
+    // 列表刷新、定时任务和手动回收可能命中同一条记录。只有首次结束授权的请求能移除角色。
+    const actor = request.source === 'manual' ? request.actor : null;
+    const changed = await tx.tempGrant.updateMany({
+      where: {
+        id, status: 'ACTIVE',
+        ...(request.source === 'expiry' ? { expiresAt: { lt: request.cutoff } } : {}),
+      },
+      data: {
+        status: actor ? 'REVOKED' : 'EXPIRED',
+        revokedAt: new Date(),
+        revokedByUsername: actor?.username ?? null,
+      },
     });
+    if (changed.count !== 1) return 'ended';
+
+    const other = await tx.tempGrant.findFirst({
+      where: { userId: grant.userId, grantedRole: grant.grantedRole, status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (!other) {
+      await tx.userRole.deleteMany({
+        where: { userId: grant.userId, role: { name: grant.grantedRole } },
+      });
+    }
     await writeAuditLog({
-      actorId: null,
-      actorUsername: 'system',
-      action: 'temp.expire',
+      actorId: actor?.id ?? null,
+      actorUsername: actor?.username ?? 'system',
+      action: actor ? 'temp.revoke' : 'temp.expire',
       targetType: 'user',
       targetId: grant.userId,
       targetLabel: grant.username,
-      detail: { grantedRole: grant.grantedRole, expiresAt: grant.expiresAt },
-    });
-  }
+      detail: { grantId: grant.id, grantedRole: grant.grantedRole, expiresAt: grant.expiresAt },
+    }, tx);
+    return 'reclaimed';
+  }, { isolationLevel: 'Serializable' });
+}
 
-  return due.length;
+export async function expireDueGrants(): Promise<number> {
+  const cutoff = new Date();
+  let expired = 0;
+  let lastId = 0;
+  const batchSize = 100;
+  while (true) {
+    const due = await prisma.tempGrant.findMany({
+      where: { id: { gt: lastId }, status: 'ACTIVE', expiresAt: { lt: cutoff } },
+      select: { id: true }, orderBy: { id: 'asc' }, take: batchSize,
+    });
+    for (const grant of due) {
+      const request = { source: 'expiry' as const, cutoff };
+      let result;
+      try {
+        result = await reclaimGrant(grant.id, request);
+      } catch (error) {
+        if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2034') throw error;
+        // 同一授权可能刚被另一个处理者提交。重新读取一次，再次冲突则向调用方报告失败。
+        result = await reclaimGrant(grant.id, request);
+      }
+      if (result === 'reclaimed') expired++;
+      lastId = grant.id;
+    }
+    if (due.length < batchSize) return expired;
+  }
 }

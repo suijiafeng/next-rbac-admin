@@ -52,23 +52,18 @@ export async function POST(request: Request) {
   try {
     const { user: actor } = await requirePermission(PERMISSIONS.CHANGE_SUBMIT);
 
-    const body = await request.json();
-    const { type, targetUserId, toRole, reason } = body as {
-      type?: string;
-      targetUserId?: number;
-      toRole?: string;
-      reason?: string;
-    };
-
-    if (type !== 'ASSIGN_ROLE') {
-      return apiError('暂不支持的变更类型', 400);
+    const body: unknown = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError('申请内容无效', 400);
+    const { type, targetUserId, toRole, reason } = body as Record<string, unknown>;
+    if (type !== 'ASSIGN_ROLE') return apiError('暂不支持的变更类型', 400);
+    if (typeof targetUserId !== 'number' || !Number.isSafeInteger(targetUserId) || targetUserId <= 0 ||
+        (toRole !== 'ADMIN' && toRole !== 'USER')) {
+      return apiError('请指定用户和有效的目标角色', 400);
     }
-    if (!targetUserId || !['ADMIN', 'USER'].includes(toRole || '')) {
-      return apiError('参数不合法：目标用户必填，目标角色仅支持 ADMIN / USER', 400);
-    }
+    if (reason != null && typeof reason !== 'string') return apiError('变更理由应为文字', 400);
 
     const target = await prisma.user.findUnique({
-      where: { id: Number(targetUserId) },
+      where: { id: targetUserId },
       select: {
         id: true,
         username: true,
@@ -79,39 +74,52 @@ export async function POST(request: Request) {
       return apiError('目标用户不存在', 404);
     }
 
+    if ('expectedUsername' in body && body.expectedUsername !== target.username) {
+      return apiError('用户名已变更，请重新选择用户', 409);
+    }
+
     const fromRole = resolveRoleFromNames(target.userRoles.map((ur) => ur.role.name));
     if (fromRole === 'SUPER_ADMIN') {
       return apiError('不能变更超级管理员的角色', 403);
     }
     if (fromRole === toRole) {
-      return apiError(`该用户已经是${roleLabel(toRole as string)}`, 400);
+      return apiError(`该用户已经是${roleLabel(toRole)}`, 400);
     }
 
-    const risks = evalRoleChangeRisks({ fromRole, toRole: toRole as string });
-
-    const changeRequest = await prisma.changeRequest.create({
-      data: {
-        type: 'ASSIGN_ROLE',
-        status: 'PENDING',
-        targetUserId: target.id,
-        targetUsername: target.username,
-        fromRole,
-        toRole: toRole as string,
-        reason: reason || null,
-        risks: risks.length ? JSON.stringify(risks) : null,
-        requesterId: actor.id,
-        requesterUsername: actor.username,
-      },
+    const grant = await prisma.tempGrant.findFirst({
+      where: { userId: target.id, status: 'ACTIVE' },
+      select: { id: true },
     });
+    if (grant) return apiError('该用户的临时权限尚未回收，请在临时授权页核对', 409);
 
-    await writeAuditLog({
-      actorId: actor.id,
-      actorUsername: actor.username,
-      action: 'change.submit',
-      targetType: 'user',
-      targetId: target.id,
-      targetLabel: target.username,
-      detail: { from: fromRole, to: toRole, changeRequestId: changeRequest.id },
+    const risks = evalRoleChangeRisks({ fromRole, toRole });
+
+    const changeRequest = await prisma.$transaction(async (tx) => {
+      const created = await tx.changeRequest.create({
+        data: {
+          type: 'ASSIGN_ROLE',
+          status: 'PENDING',
+          targetUserId: target.id,
+          targetUsername: target.username,
+          fromRole,
+          toRole,
+          reason: reason?.trim() || null,
+          risks: risks.length ? JSON.stringify(risks) : null,
+          requesterId: actor.id,
+          requesterUsername: actor.username,
+        },
+      });
+
+      await writeAuditLog({
+        actorId: actor.id,
+        actorUsername: actor.username,
+        action: 'change.submit',
+        targetType: 'user',
+        targetId: target.id,
+        targetLabel: target.username,
+        detail: { from: fromRole, to: toRole, changeRequestId: created.id },
+      }, tx);
+      return created;
     });
 
     return apiSuccess(changeRequest, '已提交审批');

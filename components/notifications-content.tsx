@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Card,
@@ -10,17 +10,16 @@ import {
   Select,
   Space,
   Table,
-  Tag,
   Tooltip,
   Typography,
   message,
 } from 'antd';
 import {
   DownloadOutlined,
-  InfoCircleOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
+import dayjs from 'dayjs';
 import { request } from '@/lib/request';
 import { formatDateTime } from '@/lib/format';
 import type { PageResponse } from '@/types/request';
@@ -40,66 +39,72 @@ interface AuditLogItem {
   createdAt: string;
 }
 
-const ACTION_LABELS: Record<string, { label: string; color: string }> = {
-  'user.create': { label: '新增用户', color: 'cyan' },
-  'user.update': { label: '编辑用户', color: 'cyan' },
-  'role.permissions': { label: '调整角色权限', color: 'cyan' },
-  'role.create': { label: '创建角色', color: 'cyan' },
-  'role.update': { label: '编辑角色', color: 'cyan' },
-  'role.delete': { label: '删除角色', color: 'red' },
-  'user.delete': { label: '删除用户', color: 'red' },
-  'role.grant_admin': { label: '授予管理员', color: 'blue' },
-  'role.revoke_admin': { label: '撤销管理员', color: 'orange' },
-  'user.suspend': { label: '暂停用户', color: 'warning' },
-  'user.unsuspend': { label: '启用用户', color: 'success' },
-  'user.reset_password': { label: '重置密码', color: 'purple' },
-  'user.password_change': { label: '修改密码', color: 'gold' },
-  'settings.update': { label: '修改设置', color: 'geekblue' },
-  'user.login': { label: '用户登录', color: 'green' },
-  'change.submit': { label: '发起变更', color: 'blue' },
-  'change.approve': { label: '审批通过', color: 'green' },
-  'change.reject': { label: '审批驳回', color: 'red' },
-  'temp.grant': { label: '临时授权', color: 'geekblue' },
-  'temp.revoke': { label: '回收授权', color: 'orange' },
-  'temp.expire': { label: '到期回收', color: 'default' },
-  'exam.submit': { label: '提交试卷审批', color: 'blue' },
-  'exam.withdraw': { label: '撤回试卷', color: 'orange' },
-  'exam.approve': { label: '试卷通过', color: 'green' },
-  'exam.reject': { label: '试卷驳回', color: 'red' },
+const ACTION_LABELS: Record<string, { label: string }> = {
+  'user.create': { label: '新增用户' },
+  'user.update': { label: '编辑用户' },
+  'role.permissions': { label: '调整角色权限' },
+  'role.create': { label: '创建角色' },
+  'role.update': { label: '编辑角色' },
+  'role.delete': { label: '删除角色' },
+  'user.delete': { label: '删除用户' },
+  'role.grant_admin': { label: '授予管理员' },
+  'role.revoke_admin': { label: '撤销管理员' },
+  'user.suspend': { label: '暂停用户' },
+  'user.unsuspend': { label: '启用用户' },
+  'user.reset_password': { label: '重置密码' },
+  'user.password_change': { label: '修改密码' },
+  'settings.update': { label: '修改设置' },
+  'user.login': { label: '用户登录' },
+  'change.submit': { label: '发起变更' },
+  'change.approve': { label: '审批通过' },
+  'change.reject': { label: '审批驳回' },
+  'temp.grant': { label: '临时授权' },
+  'temp.revoke': { label: '回收授权' },
+  'temp.expire': { label: '到期回收' },
+  'exam.submit': { label: '提交试卷审批' },
+  'exam.withdraw': { label: '撤回试卷' },
+  'exam.approve': { label: '试卷通过' },
+  'exam.reject': { label: '试卷驳回' },
+  'goods.submit': { label: '提交货品' },
+  'goods.approve': { label: '货品审核通过' },
+  'goods.reject': { label: '货品审核驳回' },
+  'goods.shelf': { label: '调整货品上架状态' },
 };
 
-const TARGET_TYPE_LABELS: Record<string, { label: string; color: string }> = {
-  user: { label: '用户', color: 'blue' },
-  role: { label: '角色', color: 'blue' },
-  settings: { label: '系统设置', color: 'purple' },
+const TARGET_TYPE_LABELS: Record<string, { label: string }> = {
+  user: { label: '用户' },
+  role: { label: '角色' },
+  settings: { label: '系统设置' },
+  exam: { label: '试卷' },
+  goods: { label: '货品' },
 };
 
-const ACTION_RISK: Record<string, { label: string; color: string }> = {
-  'user.delete': { label: '高', color: 'red' },
-  'user.update': { label: '低', color: 'green' },
-  'role.permissions': { label: '高', color: 'volcano' },
-  'role.create': { label: '中', color: 'orange' },
-  'role.update': { label: '低', color: 'green' },
-  'role.delete': { label: '高', color: 'volcano' },
-  'role.grant_admin': { label: '高', color: 'volcano' },
-  'role.revoke_admin': { label: '中', color: 'orange' },
-  'user.suspend': { label: '中', color: 'gold' },
-  'user.reset_password': { label: '中', color: 'gold' },
-  'settings.update': { label: '中', color: 'geekblue' },
-  'user.create': { label: '低', color: 'green' },
-  'user.unsuspend': { label: '低', color: 'lime' },
-  'user.password_change': { label: '低', color: 'cyan' },
-  'user.login': { label: '低', color: 'success' },
-  'change.submit': { label: '低', color: 'green' },
-  'change.approve': { label: '中', color: 'gold' },
-  'change.reject': { label: '低', color: 'lime' },
-  'temp.grant': { label: '中', color: 'gold' },
-  'temp.revoke': { label: '低', color: 'lime' },
-  'temp.expire': { label: '低', color: 'cyan' },
-  'exam.submit': { label: '中', color: 'blue' },
-  'exam.withdraw': { label: '低', color: 'cyan' },
-  'exam.approve': { label: '中', color: 'blue' },
-  'exam.reject': { label: '中', color: 'blue' },
+const ACTION_RISK: Record<string, { label: string }> = {
+  'user.delete': { label: '高' },
+  'user.update': { label: '低' },
+  'role.permissions': { label: '高' },
+  'role.create': { label: '中' },
+  'role.update': { label: '低' },
+  'role.delete': { label: '高' },
+  'role.grant_admin': { label: '高' },
+  'role.revoke_admin': { label: '中' },
+  'user.suspend': { label: '中' },
+  'user.reset_password': { label: '中' },
+  'settings.update': { label: '中' },
+  'user.create': { label: '低' },
+  'user.unsuspend': { label: '低' },
+  'user.password_change': { label: '低' },
+  'user.login': { label: '低' },
+  'change.submit': { label: '低' },
+  'change.approve': { label: '中' },
+  'change.reject': { label: '低' },
+  'temp.grant': { label: '中' },
+  'temp.revoke': { label: '低' },
+  'temp.expire': { label: '低' },
+  'exam.submit': { label: '中' },
+  'exam.withdraw': { label: '低' },
+  'exam.approve': { label: '中' },
+  'exam.reject': { label: '中' },
 };
 
 const RISK_SCORE: Record<string, number> = {
@@ -138,12 +143,19 @@ function detailSummary(detail: string | null): string {
   }
 }
 
-function getRiskMeta(action: string): { label: string; color: string } {
-  return ACTION_RISK[action] ?? { label: '未知', color: 'default' };
+function getRiskMeta(action: string): { label: string } {
+  return ACTION_RISK[action] ?? { label: '未知' };
 }
 
 export default function AuditLogsContent() {
   const [list, setList] = useState<AuditLogItem[]>([]);
+  const [riskOrder, setRiskOrder] = useState<'ascend' | 'descend' | null>('descend');
+  const rows = useMemo(() => {
+    if (!riskOrder) return list;
+    const score = (entry: AuditLogItem) => RISK_SCORE[getRiskMeta(entry.action).label];
+    const direction = riskOrder === 'ascend' ? 1 : -1;
+    return [...list].sort((a, b) => direction * (score(a) - score(b)));
+  }, [list, riskOrder]);
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -153,6 +165,7 @@ export default function AuditLogsContent() {
   const [actorFilter, setActorFilter] = useState('');
   const [dateRange, setDateRange] = useState<[string, string] | null>(null);
 
+  const activeLoad = useRef<AbortController>();
   const [detail, setDetail] = useState<AuditLogItem | null>(null);
 
   const load = useCallback(
@@ -163,9 +176,13 @@ export default function AuditLogsContent() {
       actor = actorFilter,
       range = dateRange,
     ) => {
+      activeLoad.current?.abort();
+      const controller = new AbortController();
+      activeLoad.current = controller;
       setLoading(true);
       try {
         const res = await request<PageResponse<AuditLogItem>>('/api/admin/audit-logs', {
+          signal: controller.signal,
           params: {
             page: p,
             pageSize: size,
@@ -175,21 +192,26 @@ export default function AuditLogsContent() {
             endDate: range?.[1] ?? '',
           },
         });
+        if (controller.signal.aborted) return;
         setList(res.data.list);
         setTotal(res.data.total);
         setPage(p);
         setPageSize(size);
       } catch (error) {
+        if (controller.signal.aborted) return;
+        setList([]);
+        setTotal(0);
         message.error(error instanceof Error ? error.message : '获取审计日志失败');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     },
     [actionFilter, actorFilter, dateRange, pageSize],
   );
 
   useEffect(() => {
-    load();
+    void load();
+    return () => activeLoad.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -207,12 +229,14 @@ export default function AuditLogsContent() {
     }
     const headers = ['ID', '时间', '操作人', '动作', '风险', '对象类型', '对象', '摘要', '详情'];
     const escape = (v: unknown) => {
-      const s = v == null ? '' : String(v);
+      const raw = v == null ? '' : String(v);
+      // 用文本格式导出可能被电子表格识别为公式的内容。
+      const s = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines = [
       headers.join(','),
-      ...list.map((r) =>
+      ...rows.map((r) =>
         [
           r.id,
           formatDateTime(r.createdAt),
@@ -239,75 +263,35 @@ export default function AuditLogsContent() {
   };
 
   const columns: ColumnsType<AuditLogItem> = [
-    // {
-    //   title: 'ID',
-    //   dataIndex: 'id',
-    //   width: 80,
-    //   render: (id: number) => <Text type="secondary">#{id}</Text>,
-    // },
-        {
-      title: '操作人',
-      dataIndex: 'actorUsername',
-      width: 140,
-      render: (actorUsername: string, row) => (
-        <Space size={6}>
-          <Text>{actorUsername || 'system'}</Text>
-          {row.actorId ? <Text type="secondary">#{row.actorId}</Text> : <Tag>系统</Tag>}
-        </Space>
+    {
+      title: '操作人', dataIndex: 'actorUsername', width: 156,
+      render: (name: string, row) => (
+        <span>{name || '系统'} {row.actorId && <Text type="secondary">#{row.actorId}</Text>}</span>
       ),
     },
-
-
     {
-      title: '动作',
-      dataIndex: 'action',
-      width: 170,
+      title: '动作', dataIndex: 'action', width: 156,
+      render: (action: string) => ACTION_LABELS[action]?.label ?? action,
+    },
+    {
+      title: '风险', key: 'risk', dataIndex: 'action', width: 92,
       render: (action: string) => {
-        const meta = ACTION_LABELS[action];
-        return meta ? <Tag color={meta.color}>{meta.label}</Tag> : <Tag>{action}</Tag>;
+        const { label } = getRiskMeta(action);
+        return <Text type={label === '高' ? 'danger' : 'secondary'}>{label}</Text>;
       },
+      sorter: true,
+      sortOrder: riskOrder,
+      showSorterTooltip: { title: '按本页风险排序' },
     },
     {
-      title: '风险',
-      dataIndex: 'action',
-      width: 88,
-      render: (action: string) => {
-        const risk = getRiskMeta(action);
-        return (
-          <Space size={6}>
-            <Tag color={risk.color}>{risk.label}</Tag>
-          </Space>
-        );
-      },
-      sorter: (a, b) => RISK_SCORE[getRiskMeta(a.action).label] - RISK_SCORE[getRiskMeta(b.action).label],
-      defaultSortOrder: 'descend',
+      title: '对象类型', dataIndex: 'targetType', width: 104,
+      render: (type: string) => TARGET_TYPE_LABELS[type]?.label ?? type,
     },
     {
-      title: '对象类型',
-      dataIndex: 'targetType',
-      width: 110,
-      render: (targetType: string) => {
-        const targetMeta = TARGET_TYPE_LABELS[targetType] ?? { label: targetType, color: 'default' };
-        return <Tag color={targetMeta.color}>{targetMeta.label}</Tag>;
-      },
+      title: '对象', key: 'target', width: 160, ellipsis: true,
+      render: (_, row) => row.targetLabel || row.targetId || '—',
     },
     {
-      title: '对象',
-      key: 'target',
-      width: 220,
-      render: (_v, row) => {
-        const targetText = row.targetLabel || row.targetId || '-';
-
-        return (
-          <div>
-            <div>
-              {targetText}
-             </div>
-          </div>
-        );
-      },
-    },
-        {
       title: '时间',
       dataIndex: 'createdAt',
       width: 170,
@@ -330,11 +314,11 @@ export default function AuditLogsContent() {
     },
     {
       title: '详情',
-      dataIndex: 'detail',
+      key: 'view',
       width: 110,
       render: (_v, row) =>
         row.detail ? (
-          <Button type="link" size="small" onClick={() => setDetail(row)}>
+          <Button type="link" size="small" onClick={(event) => { event.stopPropagation(); setDetail(row); }}>
             查看详情
           </Button>
         ) : (
@@ -347,18 +331,11 @@ export default function AuditLogsContent() {
     <>
       <Card
         variant="borderless"
-        title={
-          <Space size={6}>
-            <span>审计日志</span>
-            <Tooltip title="追踪关键操作事件，支持按动作、操作人、时间范围筛选与导出。">
-              <InfoCircleOutlined style={{ color: 'var(--text-tertiary)' }} />
-            </Tooltip>
-          </Space>
-        }
+        title="审计日志"
         extra={
           <Space>
-            <Button icon={<DownloadOutlined />} onClick={handleExport}>
-              导出 CSV
+            <Button icon={<DownloadOutlined />} onClick={handleExport} disabled={loading || !list.length}>
+              导出本页 CSV
             </Button>
             <Button
               icon={<ReloadOutlined />}
@@ -370,7 +347,6 @@ export default function AuditLogsContent() {
           </Space>
         }
       >
-        <Card variant="borderless" className={styles.filterCard} style={{ marginBottom: 12 }}>
         <div className={styles.filterRow}>
           <Select
             allowClear
@@ -397,6 +373,7 @@ export default function AuditLogsContent() {
           />
           <DatePicker.RangePicker
             className={styles.filterControlDate}
+            value={dateRange ? [dayjs(dateRange[0]), dayjs(dateRange[1])] : null}
             format="YYYY-MM-DD"
             placeholder={['开始日期', '结束日期']}
             onChange={(_, strings) => {
@@ -415,29 +392,23 @@ export default function AuditLogsContent() {
           </Button>
           <Button onClick={handleReset}>重置</Button>
         </div>
-        </Card>
 
-        <Card variant="borderless" className={styles.tableCard}>
         <Table
           rowKey="id"
           size="middle"
           loading={loading}
-          dataSource={list}
-          columns={columns}
-          scroll={{ x: 1350 }}
-          rowClassName={(record) => {
-            const riskLabel = getRiskMeta(record.action).label;
-
-            if (riskLabel === '高') {
-              return styles.rowHigh;
-            }
-
-            if (riskLabel === '中') {
-              return styles.rowMedium;
-            }
-
-            return '';
+          dataSource={rows}
+          onChange={(_, __, sort, extra) => {
+            if (extra.action === 'sort' && !Array.isArray(sort)) setRiskOrder(sort.order ?? null);
           }}
+          columns={columns}
+          scroll={{ x: 1240 }}
+          onRow={(record) => record.detail ? {
+            className: styles.clickable,
+            onClick: () => {
+              if (!window.getSelection()?.toString()) setDetail(record);
+            },
+          } : {}}
           pagination={{
             current: page,
             pageSize,
@@ -448,7 +419,6 @@ export default function AuditLogsContent() {
             onChange: (p, s) => load(p, s, actionFilter, actorFilter, dateRange),
           }}
         />
-        </Card>
       </Card>
 
       <Modal

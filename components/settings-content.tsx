@@ -176,10 +176,10 @@ const getUserPermissionColumns = (options: {
           const isDemote = user.role === 'ADMIN';
           roleSwitchNode = (
             <Popconfirm
-              title={isDemote ? `确认将该用户降为${targetLabel}？` : `确认将该用户升为${targetLabel}？`}
+              title={`将 ${user.username} 改为${targetLabel}？`}
               description={isDemote ? '该用户将失去管理员权限，账号本身不受影响' : '该用户将获得管理员权限'}
               onConfirm={() => onChangeRole(user, targetRole)}
-              okText="确认"
+              okText={`改为${targetLabel}`}
               cancelText="取消"
               okButtonProps={{ danger: isDemote, loading: isBusy }}
             >
@@ -193,9 +193,9 @@ const getUserPermissionColumns = (options: {
         return (
           <Space size="small">
             <Popconfirm
-              title={user.status === 1 ? '确认暂停该用户？' : '确认启用该用户？'}
+              title={`${user.status === 1 ? '暂停' : '启用'}账号 ${user.username}？`}
               onConfirm={() => onToggleStatus(user)}
-              okText="确认"
+              okText={user.status === 1 ? '暂停账号' : '启用账号'}
               cancelText="取消"
               okButtonProps={{ loading: isBusy }}
             >
@@ -204,10 +204,10 @@ const getUserPermissionColumns = (options: {
               </Button>
             </Popconfirm>
             <Popconfirm
-              title="确认重置该用户密码？"
+              title={`重置 ${user.username} 的密码？`}
               description="重置后会生成随机临时密码，请通知用户尽快修改"
               onConfirm={() => onResetPassword(user)}
-              okText="确认"
+              okText="重置密码"
               cancelText="取消"
               okButtonProps={{ loading: isBusy }}
             >
@@ -741,7 +741,7 @@ const SettingsContent = () => {
             </Form.Item>
             <Form.Item className="mb-0">
               <Button type="primary" icon={<KeyOutlined />} loading={passwordSaving} onClick={handleChangePassword}>
-                确认修改
+                修改密码
               </Button>
             </Form.Item>
           </Form>

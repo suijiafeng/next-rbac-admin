@@ -5,15 +5,17 @@ const {
   mockUserFindUnique,
   mockRoleFind,
   mockTransaction,
-  deleteRoles,
   mockWriteAuditLog,
+  grant,
+  deleteRoles,
+  addRole,
 } = vi.hoisted(() => ({
   mockRequireRole: vi.fn(),
   mockUserFindUnique: vi.fn(),
   mockRoleFind: vi.fn(),
   mockTransaction: vi.fn(),
-  deleteRoles: vi.fn(),
   mockWriteAuditLog: vi.fn(),
+  grant: vi.fn(), deleteRoles: vi.fn(), addRole: vi.fn(),
 }));
 
 vi.mock('@/lib/permission', () => ({ requireRole: mockRequireRole }));
@@ -21,7 +23,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: mockUserFindUnique },
     role: { findUnique: mockRoleFind },
-    userRole: { deleteMany: deleteRoles, upsert: vi.fn() },
+    userRole: { deleteMany: deleteRoles, upsert: addRole },
     $transaction: mockTransaction,
   },
 }));
@@ -41,6 +43,10 @@ const TARGET_USER = {
 const UPDATED_USER = { ...TARGET_USER, userRoles: [{ role: { name: 'ADMIN' } }] };
 
 const ctx = (id: string) => ({ params: { id } });
+const tx = {
+  user: { findUnique: mockUserFindUnique }, role: { findUnique: mockRoleFind },
+  tempGrant: { findFirst: grant }, userRole: { deleteMany: deleteRoles, upsert: addRole },
+};
 
 function makeRequest(body: object) {
   return new Request('http://localhost/api/users/2/role', {
@@ -57,7 +63,7 @@ beforeEach(() => {
   // 默认：第一次查目标用户，第二次查更新后用户
   mockUserFindUnique.mockResolvedValueOnce(TARGET_USER).mockResolvedValueOnce(UPDATED_USER);
   mockRoleFind.mockResolvedValue({ id: 20, name: 'ADMIN' });
-  mockTransaction.mockResolvedValue([]);
+  mockTransaction.mockImplementation(async work => work(tx));
   mockWriteAuditLog.mockResolvedValue(undefined);
 });
 
@@ -114,6 +120,22 @@ describe('PATCH /api/users/[id]/role', () => {
     expect(body.message).toContain('成功');
     expect(mockWriteAuditLog).toHaveBeenCalledOnce();
     expect(mockWriteAuditLog.mock.calls[0][0].action).toBe('role.grant_admin');
+    expect(mockWriteAuditLog.mock.calls[0][1]).toBe(tx);
+    expect(mockTransaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+  });
+
+  it('临时授权未回收时不能直接覆盖角色', async () => {
+    grant.mockResolvedValue({ id: 33 });
+    expect((await PATCH(makeRequest({ role: 'ADMIN' }), ctx('2'))).status).toBe(409);
+    expect(deleteRoles).not.toHaveBeenCalled();
+    expect(addRole).not.toHaveBeenCalled();
+    expect(mockWriteAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('角色更新冲突时要求重新核对', async () => {
+    mockTransaction.mockRejectedValueOnce({ code: 'P2034' });
+    expect((await PATCH(makeRequest({ role: 'ADMIN' }), ctx('2'))).status).toBe(409);
+    expect(mockWriteAuditLog).not.toHaveBeenCalled();
   });
 
   it('降为 USER 时审计 action 为 role.revoke_admin', async () => {

@@ -29,14 +29,16 @@ export default function LoginPage() {
         credentials: 'include',
         body: JSON.stringify(values),
       });
-      const result = await response.json();
-      if (result.code !== 0) {
-        throw new Error(result.message);
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.code !== 0) {
+        message.error(result?.message || '登录服务暂时不可用，请稍后重试');
+        setSubmitting(false);
+        return;
       }
       await refreshAuth();
       router.replace('/dashboard');
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : '登录失败');
+    } catch {
+      message.error('无法连接登录服务，请检查网络后重试');
       setSubmitting(false);
     }
   };
@@ -44,14 +46,13 @@ export default function LoginPage() {
   return (
     <div className="login-wrap">
       <div className="glass-card">
-        <div className="glass-title">登录</div>
-        <div className="glass-sub">使用已有账号进入后台。</div>
+        <div className="glass-title">登录管理后台</div>
 
         <Form
           form={form}
           layout="vertical"
           onFinish={handleLogin}
-          autoComplete="off"
+          autoComplete="on"
         >
           <Form.Item
             label="用户名"
@@ -60,8 +61,7 @@ export default function LoginPage() {
           >
             <Input
               prefix={<UserOutlined />}
-              placeholder="用户名 super_admin"
-              autoComplete="off"
+              autoComplete="username"
             />
           </Form.Item>
 
@@ -72,8 +72,7 @@ export default function LoginPage() {
           >
             <Input.Password
               prefix={<LockOutlined />}
-              placeholder="密码 123456"
-              autoComplete="new-password"
+              autoComplete="current-password"
             />
           </Form.Item>
 

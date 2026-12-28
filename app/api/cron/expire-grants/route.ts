@@ -1,4 +1,4 @@
-import { apiError, apiSuccess } from '@/lib/api-response';
+import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
 import { expireDueGrants } from '@/lib/temp-grant';
 
 export const dynamic = 'force-dynamic';
@@ -50,6 +50,10 @@ export async function GET(request: Request) {
     return apiError('无权限', 401);
   }
 
-  const expired = await expireDueGrants();
-  return apiSuccess({ expired }, `已回收 ${expired} 条到期临时授权`);
+  try {
+    const expired = await expireDueGrants();
+    return apiSuccess({ expired }, `已回收 ${expired} 条到期临时授权`);
+  } catch (error) {
+    return handleApiError(error, '回收临时授权失败', 'GET /api/cron/expire-grants error');
+  }
 }
