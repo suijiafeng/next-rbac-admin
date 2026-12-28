@@ -1,22 +1,11 @@
 import { getCurrentAdminUser } from '@/lib/admin-user';
-import { Role, ROLE_PERMISSION_MAP } from '@/constants/permission';
+import { Role } from '@/constants/permission';
 import type { PermissionValue } from '@/constants/permission';
 
 // 角色类型单一来源：复用 constants/permission.ts 的 Role 枚举
 export { Role };
 
-export function getPermissionsByRole(role: Role): PermissionValue[] {
-  return ROLE_PERMISSION_MAP[role] ?? [];
-}
-
-export function hasPermission(
-  role: Role,
-  permission: PermissionValue,
-): boolean {
-  const permissions = getPermissionsByRole(role);
-
-  return permissions.includes(permission);
-}
+export { getPermissionsByRole, hasPermission } from '@/lib/permission-map';
 
 export async function requireAdminUser() {
   const currentUser = await getCurrentAdminUser();
@@ -44,7 +33,7 @@ export async function requireRole(allowRoles: Role[]) {
 export async function getCurrentAdminAuth() {
   const currentUser = await requireAdminUser();
   const role = currentUser.role as Role;
-  const permissions = getPermissionsByRole(role);
+  const { permissions } = currentUser;
 
   return {
     user: currentUser,
@@ -59,7 +48,7 @@ export async function getCurrentAdminAuth() {
 export async function requirePermission(permission: PermissionValue) {
   const authInfo = await getCurrentAdminAuth();
 
-  if (!hasPermission(authInfo.role, permission)) {
+  if (!authInfo.permissions.includes(permission)) {
     throw new Error('无权限');
   }
 

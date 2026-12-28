@@ -1,11 +1,12 @@
 'use client';
 
 import React from 'react';
+import { canRoleOpenTab } from '@/lib/tab-access';
 import { Role, type PermissionValue } from '@/constants/permission';
 import { useAuthContext } from '@/components/providers/AuthProvider';
-import { hasPermission } from '@/lib/permission-map';
 
 interface PermissionGuardProps {
+  pageKey?: string;
   allowedRoles?: Role[];
   permissions?: PermissionValue[];
   children: React.ReactNode;
@@ -14,17 +15,18 @@ interface PermissionGuardProps {
 
 const PermissionGuard: React.FC<PermissionGuardProps> = ({
   allowedRoles,
+  pageKey,
   permissions,
   children,
   fallback = null,
 }) => {
-  const { user, role, loading } = useAuthContext();
+  const { user, role, loading, hasPermission, permissions: granted } = useAuthContext();
 
   if (loading) {
     return null;
   }
 
-  if (!user || !role) {
+  if (!user || !role || (pageKey && !canRoleOpenTab(role, pageKey, granted))) {
     return <>{fallback}</>;
   }
 
@@ -35,7 +37,7 @@ const PermissionGuard: React.FC<PermissionGuardProps> = ({
   if (
     permissions &&
     permissions.length > 0 &&
-    !permissions.some((permission) => hasPermission(role as Role, permission))
+    !permissions.some(hasPermission)
   ) {
     return <>{fallback}</>;
   }

@@ -102,36 +102,43 @@ export async function POST(request: Request) {
       return apiError('角色不存在', 400);
     }
 
-    // 非超级管理员不能创建超级管理员账号（防止权限提升）
-    if (targetRole.name === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
-      return apiError('无权限创建超级管理员账号', 403);
+    // 普通账号可直接创建。永久管理员须由常驻管理员办理，自定义角色仅由超管分配。
+    if (actor.role !== 'SUPER_ADMIN' && targetRole.name !== 'USER') {
+      if (targetRole.name !== 'ADMIN' || actor.role !== 'ADMIN' || actor.temporaryAdmin !== false) {
+        return apiError('无权限为新账号分配该角色', 403);
+      }
     }
 
     const initialPassword = generateInitialPassword();
 
-    const user = await prisma.user.create({
-      data: {
-        username,
-        nickname,
-        email: email || null,
-        password: await bcrypt.hash(initialPassword, 10),
-        status: userStatus,
-        userRoles: {
-          create: {
-            roleId: targetRole.id,
+    const hash = await bcrypt.hash(initialPassword, 10);
+    const user = await prisma.$transaction(async tx => {
+      const user = await tx.user.create({
+        data: {
+          username,
+          nickname,
+          email: email || null,
+          password: hash,
+          status: userStatus,
+          userRoles: {
+            create: {
+              roleId: targetRole.id,
+            },
           },
         },
-      },
-      select: userSelect,
-    });
+        select: userSelect,
+      });
 
-    await writeAuditLog({
-      actorId: actor.id,
-      actorUsername: actor.username,
-      action: 'user.create',
-      targetType: 'user',
-      targetId: user.id,
-      targetLabel: user.username,
+      await writeAuditLog({
+        actorId: actor.id,
+        actorUsername: actor.username,
+        action: 'user.create',
+        targetType: 'user',
+        targetId: user.id,
+        targetLabel: user.username,
+        detail: { role: targetRole.name },
+      }, tx);
+      return user;
     });
 
     return apiSuccess(

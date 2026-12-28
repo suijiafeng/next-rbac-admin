@@ -36,15 +36,18 @@ export function AuthProvider({
   const pathname = usePathname();
   const [authInfo, setAuthInfo] = useState<AuthInfo>(defaultAuthInfo);
   const [loading, setLoading] = useState(true);
-  const authLoadedRef = useRef(false);
+  const requestId = useRef(0);
 
   const clearAuth = useCallback(() => {
+    requestId.current++;
     setAuthInfo(defaultAuthInfo);
+    setLoading(false);
   }, []);
 
-  const refreshAuth = useCallback(async () => {
+  const refreshAuth = useCallback(async (background = false) => {
+    const id = ++requestId.current;
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
 
       const response = await fetch('/api/profile', {
         method: 'GET',
@@ -52,40 +55,48 @@ export function AuthProvider({
         cache: 'no-store',
       });
 
+      if (id !== requestId.current) return;
       if (!response.ok) {
-        clearAuth();
+        if (!background || response.status === 401 || response.status === 403) clearAuth();
         return;
       }
 
       const result: ProfileResponse = await response.json();
 
+      if (id !== requestId.current) return;
       if (result.code !== 0 || !result.data) {
         clearAuth();
         return;
       }
 
-      setAuthInfo(result.data);
+      const next = result.data;
+      setAuthInfo(prev => {
+        if (prev.user?.id === next.user?.id && prev.role === next.role &&
+            prev.permissions.length === next.permissions.length &&
+            next.permissions.every(p => prev.permissions.includes(p))) {
+          return { ...next, permissions: prev.permissions };
+        }
+        return next;
+      });
     } catch (error) {
       console.error('refreshAuth error:', error);
-      clearAuth();
+      if (id === requestId.current && !background) clearAuth();
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, [clearAuth]);
 
   useEffect(() => {
     if (pathname === '/login' || pathname === '/register') {
       clearAuth();
-      setLoading(false);
       return;
     }
 
-    if (authLoadedRef.current) {
-      return;
-    }
-
-    authLoadedRef.current = true;
-    refreshAuth();
+    // 路由切换和重新回到窗口时同步权限，不卸载正在编辑的表单。
+    const update = () => { void refreshAuth(true); };
+    update();
+    window.addEventListener('focus', update);
+    return () => window.removeEventListener('focus', update);
   }, [clearAuth, pathname, refreshAuth]);
 
   const hasPermission = useCallback(

@@ -287,7 +287,7 @@ export default function ApprovalsContent() {
       variant="borderless"
       title="审批中心"
       extra={
-        <Button type="primary" icon={<PlusOutlined />} onClick={openModal}>
+        <Button type="primary" icon={<PlusOutlined />} disabled={!hasPermission(PERMISSIONS.CHANGE_SUBMIT) || !hasPermission(PERMISSIONS.USER_VIEW)} onClick={openModal}>
           发起角色变更
         </Button>
       }

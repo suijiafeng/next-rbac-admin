@@ -1,4 +1,5 @@
 import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
+import { prisma } from '@/lib/prisma';
 import { writeAuditLog } from '@/lib/audit-log';
 import { permissionForActor, requireExamActor } from '@/lib/exam/guard';
 import { canPerform, nextPaperStatus, permissionForAction } from '@/lib/exam/permissions';
@@ -54,18 +55,22 @@ export async function POST(request: Request, context: { params: { id: string } }
     const status = nextPaperStatus(action, paper.status);
     if (!status) return apiError('状态不能这样流转', 400);
 
-    const updated = await updateExamPaperStatus(paper.id, status);
-    if (!updated) return apiError('试卷不存在', 404);
+    const updated = await prisma.$transaction(async tx => {
+      const result = await updateExamPaperStatus(tx, paper.id, status);
+      if (!result) return null;
 
-    await writeAuditLog({
-      actorId: actorAuth.user.id,
-      actorUsername: actorAuth.user.username,
-      action: AUDIT_ACTION[action],
-      targetType: 'exam',
-      targetId: paper.id,
-      targetLabel: paper.title,
-      detail: { from: paper.status, to: status, dataSource: DEMO_DATA_LABEL },
+      await writeAuditLog({
+        actorId: actorAuth.user.id,
+        actorUsername: actorAuth.user.username,
+        action: AUDIT_ACTION[action],
+        targetType: 'exam',
+        targetId: paper.id,
+        targetLabel: paper.title,
+        detail: { from: paper.status, to: status, dataSource: DEMO_DATA_LABEL },
+      }, tx);
+      return result;
     });
+    if (!updated) return apiError('试卷不存在', 404);
 
     return apiSuccess(
       {

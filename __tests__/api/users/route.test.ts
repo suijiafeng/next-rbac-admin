@@ -23,6 +23,7 @@ const {
 vi.mock('@/lib/permission', () => ({ requirePermission: mockRequirePermission }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({ user: { create: mockUserCreate } }),
     user: { findMany: mockFindMany, count: mockCount, findFirst: mockFindFirst, create: mockUserCreate },
     role: { findUnique: mockRoleFind },
   },
@@ -146,6 +147,20 @@ describe('POST /api/users', () => {
     expect(res.status).toBe(403);
   });
 
+  it('临时管理员只能创建普通账号，不能留下常驻管理员', async () => {
+    mockRequirePermission.mockResolvedValue({ user: { ...ACTOR, temporaryAdmin: true } });
+    mockRoleFind.mockResolvedValueOnce({ id: 2, name: 'ADMIN' });
+    expect((await POST(makePost({ username: 'u', nickname: 'n', role: 'ADMIN' }))).status).toBe(403);
+    expect(mockUserCreate).not.toHaveBeenCalled();
+    expect((await POST(makePost({ username: 'u', nickname: 'n' }))).status).toBe(200);
+  });
+
+  it('常驻管理员仍能创建管理员账号', async () => {
+    mockRequirePermission.mockResolvedValue({ user: { ...ACTOR, temporaryAdmin: false } });
+    mockRoleFind.mockResolvedValue({ id: 2, name: 'ADMIN' });
+    expect((await POST(makePost({ username: 'u', nickname: 'n', role: 'ADMIN' }))).status).toBe(200);
+  });
+
   it('超管可以创建超管账号', async () => {
     mockRequirePermission.mockResolvedValue({ user: { ...ACTOR, role: 'SUPER_ADMIN' }, role: 'SUPER_ADMIN', permissions: [] });
     mockRoleFind.mockResolvedValue({ id: 1, name: 'SUPER_ADMIN' });
@@ -160,6 +175,14 @@ describe('POST /api/users', () => {
     const body = await res.json();
     expect(body.data).toHaveProperty('initialPassword');
     expect(body.message).toContain('成功');
+  });
+
+  it('创建用户的审计写入失败时不返回初始密码', async () => {
+    mockWriteAuditLog.mockRejectedValueOnce(new Error('audit unavailable'));
+    const res = await POST(makePost({ username: 'newuser', nickname: 'New' }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).data).toBeNull();
+    expect(mockWriteAuditLog.mock.calls[0][1].user.create).toBe(mockUserCreate);
   });
 
   it('成功后写入审计日志', async () => {

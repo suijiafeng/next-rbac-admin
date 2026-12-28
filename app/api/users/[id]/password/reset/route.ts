@@ -35,21 +35,24 @@ export async function POST(_request: Request, context: RouteContext) {
 
     const temporaryPassword = generateInitialPassword();
 
-    await prisma.user.update({
-      where: { id },
-      data: {
-        password: await bcrypt.hash(temporaryPassword, 10),
-        authVersion: { increment: 1 },
-      },
-    });
+    const hash = await bcrypt.hash(temporaryPassword, 10);
+    await prisma.$transaction(async tx => {
+      await tx.user.update({
+        where: { id },
+        data: {
+          password: hash,
+          authVersion: { increment: 1 },
+        },
+      });
 
-    await writeAuditLog({
-      actorId: currentUser.id,
-      actorUsername: currentUser.username,
-      action: 'user.reset_password',
-      targetType: 'user',
-      targetId: target.id,
-      targetLabel: target.username,
+      await writeAuditLog({
+        actorId: currentUser.id,
+        actorUsername: currentUser.username,
+        action: 'user.reset_password',
+        targetType: 'user',
+        targetId: target.id,
+        targetLabel: target.username,
+      }, tx);
     });
 
     return apiSuccess({ defaultPassword: temporaryPassword }, '密码已重置，请将临时密码告知用户');

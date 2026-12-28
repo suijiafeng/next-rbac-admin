@@ -39,6 +39,7 @@ function makeRequest(body: unknown) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mockTransaction.mockImplementation(work => work({ systemSetting: { findMany: mockFindMany, upsert: mockUpsert } }));
 });
 
 describe('GET /api/settings', () => {
@@ -64,7 +65,6 @@ describe('GET /api/settings', () => {
 describe('PUT /api/settings', () => {
   it('合法数据更新成功', async () => {
     mockRequireRole.mockResolvedValue(MOCK_USER);
-    mockTransaction.mockResolvedValue([]);
     mockFindMany.mockResolvedValue([{ key: 'site_name', value: 'Updated' }]);
     mockWriteAuditLog.mockResolvedValue(undefined);
 
@@ -72,6 +72,15 @@ describe('PUT /api/settings', () => {
     const body = await res.json();
     expect(body.code).toBe(0);
     expect(body.message).toBe('保存成功');
+  });
+
+  it('审计失败时设置事务被拒绝', async () => {
+    mockRequireRole.mockResolvedValue(MOCK_USER);
+    mockFindMany.mockResolvedValue(MOCK_RECORDS);
+    mockWriteAuditLog.mockRejectedValue(new Error('audit unavailable'));
+    expect((await PUT(makeRequest({ site_name: 'test' }))).status).toBe(500);
+    await expect(mockTransaction.mock.results[0].value).rejects.toThrow('audit unavailable');
+    expect(mockWriteAuditLog.mock.calls[0][1].systemSetting.upsert).toBe(mockUpsert);
   });
 
   it('session_duration 超出范围返回 400', async () => {
@@ -104,7 +113,6 @@ describe('PUT /api/settings', () => {
 
   it('敏感 key 写入审计日志时被脱敏', async () => {
     mockRequireRole.mockResolvedValue(MOCK_USER);
-    mockTransaction.mockResolvedValue([]);
     mockFindMany.mockResolvedValue([{ key: 'api_key', value: 'secret-value' }]);
     mockWriteAuditLog.mockResolvedValue(undefined);
 

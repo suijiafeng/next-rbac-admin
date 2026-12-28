@@ -2,7 +2,6 @@ import { prisma } from '@/lib/prisma';
 import { resolveRoleFromNames } from '@/lib/user-role';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS } from '@/constants/permission';
-import { getCurrentAdminUser } from '@/lib/admin-user';
 import { writeAuditLog } from '@/lib/audit-log';
 import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
 import { userSelect, formatUser } from '@/lib/user-helpers';
@@ -50,7 +49,7 @@ export async function PUT(
   context: RouteContext,
 ) {
   try {
-    await requirePermission(PERMISSIONS.USER_EDIT);
+    const { user: actor } = await requirePermission(PERMISSIONS.USER_EDIT);
 
     const id = Number(context.params.id);
 
@@ -115,33 +114,23 @@ export async function PUT(
       return apiError('用户名或邮箱已存在', 400);
     }
 
-    const updatedUser = await prisma.user.update({
-      where: {
-        id,
-      },
-      data: {
-        username,
-        nickname,
-        email: email || null,
-        status: nextStatus,
-      },
-      select: userSelect,
-    });
-
-    const prevStatus = currentUser.status;
-    if (prevStatus !== nextStatus) {
-      const actor = await getCurrentAdminUser();
-      if (actor) {
+    const updatedUser = await prisma.$transaction(async tx => {
+      const data = { username, nickname, email: email || null, status: nextStatus };
+      const updated = await tx.user.update({ where: { id }, data, select: userSelect });
+      const fields = (Object.keys(data) as (keyof typeof data)[]).filter(key => currentUser[key] !== data[key]);
+      if (fields.length > 0) {
         await writeAuditLog({
           actorId: actor.id,
           actorUsername: actor.username,
-          action: nextStatus === 0 ? 'user.suspend' : 'user.unsuspend',
+          action: currentUser.status === nextStatus ? 'user.update' : nextStatus === 0 ? 'user.suspend' : 'user.unsuspend',
           targetType: 'user',
           targetId: id,
-          targetLabel: updatedUser.username,
-        });
+          targetLabel: updated.username,
+          detail: { fields },
+        }, tx);
       }
-    }
+      return updated;
+    });
 
     return apiSuccess(formatUser(updatedUser), '编辑成功');
   } catch (error) {
@@ -190,19 +179,16 @@ export async function DELETE(
       return apiError('不能删除自己的账号', 400);
     }
 
-    await prisma.user.delete({
-      where: {
-        id,
-      },
-    });
-
-    await writeAuditLog({
-      actorId: actor.id,
-      actorUsername: actor.username,
-      action: 'user.delete',
-      targetType: 'user',
-      targetId: id,
-      targetLabel: currentUser.username,
+    await prisma.$transaction(async tx => {
+      await tx.user.delete({ where: { id } });
+      await writeAuditLog({
+        actorId: actor.id,
+        actorUsername: actor.username,
+        action: 'user.delete',
+        targetType: 'user',
+        targetId: id,
+        targetLabel: currentUser.username,
+      }, tx);
     });
 
     return apiSuccess(true, '删除成功');

@@ -68,37 +68,29 @@ export async function PUT(request: Request) {
       }
     }
 
-    const upserts = allowedKeys
-      .filter((key) => body[key] !== undefined)
-      .map((key) =>
-        prisma.systemSetting.upsert({
-          where: { key },
-          update: { value: String(body[key]) },
-          create: { key, value: String(body[key]) },
-        }),
-      );
+    const updatedKeys = allowedKeys.filter(key => body[key] !== undefined);
+    const settings = await prisma.$transaction(async tx => {
+      for (const key of updatedKeys) {
+        const value = String(body[key]);
+        await tx.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
+      }
 
-    await prisma.$transaction(upserts);
+      const records = await tx.systemSetting.findMany();
+      const values: Record<string, string> = { ...DEFAULTS };
+      for (const record of records) values[record.key] = record.value;
 
-    const records = await prisma.systemSetting.findMany();
-    const settings: Record<string, string> = { ...DEFAULTS };
-    for (const record of records) {
-      settings[record.key] = record.value;
-    }
-
-    const updatedKeys = allowedKeys.filter((key) => body[key] !== undefined);
-    if (updatedKeys.length > 0) {
-      await writeAuditLog({
-        actorId: currentUser.id,
-        actorUsername: currentUser.username,
-        action: 'settings.update',
-        targetType: 'settings',
-        targetLabel: updatedKeys.join(', '),
-        detail: Object.fromEntries(
-          updatedKeys.map((k) => [k, maskSettingValue(k, settings[k])]),
-        ),
-      });
-    }
+      if (updatedKeys.length > 0) {
+        await writeAuditLog({
+          actorId: currentUser.id,
+          actorUsername: currentUser.username,
+          action: 'settings.update',
+          targetType: 'settings',
+          targetLabel: updatedKeys.join(', '),
+          detail: Object.fromEntries(updatedKeys.map(key => [key, maskSettingValue(key, values[key])])),
+        }, tx);
+      }
+      return values;
+    });
 
     return apiSuccess(settings, '保存成功');
   } catch (error) {

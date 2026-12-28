@@ -11,7 +11,10 @@ const { mockRequireRole, mockFindUnique, mockUpdate, mockWriteAuditLog, mockBcry
 
 vi.mock('@/lib/permission', () => ({ requireRole: mockRequireRole }));
 vi.mock('@/lib/prisma', () => ({
-  prisma: { user: { findUnique: mockFindUnique, update: mockUpdate } },
+  prisma: {
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({ user: { update: mockUpdate } }),
+    user: { findUnique: mockFindUnique },
+  },
 }));
 vi.mock('@/lib/audit-log', () => ({ writeAuditLog: mockWriteAuditLog }));
 vi.mock('bcryptjs', () => ({ default: { hash: mockBcryptHash } }));
@@ -51,6 +54,16 @@ describe('POST /api/users/[id]/password/reset', () => {
     const body = await res.json();
     expect(body.code).toBe(0);
     expect(body.data.defaultPassword).toBe('TmpPwd123');
+  });
+
+  it('重置与审计使用同一事务，审计失败时不能返回成功或临时密码', async () => {
+    mockRequireRole.mockResolvedValue(SUPER_USER);
+    mockFindUnique.mockResolvedValue(TARGET_USER);
+    mockWriteAuditLog.mockRejectedValue(new Error('audit unavailable'));
+    const res = await POST(makeRequest(), { params: { id: '2' } });
+    expect(res.status).toBe(500);
+    expect((await res.json()).data).toBeNull();
+    expect(mockWriteAuditLog.mock.calls[0][1].user.update).toBe(mockUpdate);
   });
 
   it('ID 非法时返回 400', async () => {

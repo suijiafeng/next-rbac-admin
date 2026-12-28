@@ -18,22 +18,25 @@ export async function POST(request: Request, context: { params: { id: string } }
     const item = await prisma.goodsItem.findUnique({ where: { id } });
     if (!item) return apiError('货品不存在', 404);
     if (item.reviewStatus !== 'APPROVED') return apiError('审核通过后才能上架', 400);
-    const updated = await prisma.goodsItem.update({
-      where: { id },
-      data: {
-        shelfChannel: String(body.shelfChannel),
-        shelfTitle: String(body.shelfTitle).trim(),
-        shelfPriceCents: Math.round(Number(body.shelfPriceYuan) * 100),
-      },
-    });
-    await writeAuditLog({
-      actorId: user.id,
-      actorUsername: user.username,
-      action: 'goods.shelf',
-      targetType: 'goods',
-      targetId: id,
-      targetLabel: item.sku,
-      detail: { dataSource: DEMO_DATA_LABEL },
+    const updated = await prisma.$transaction(async tx => {
+      const result = await tx.goodsItem.update({
+        where: { id },
+        data: {
+          shelfChannel: String(body.shelfChannel),
+          shelfTitle: String(body.shelfTitle).trim(),
+          shelfPriceCents: Math.round(Number(body.shelfPriceYuan) * 100),
+        },
+      });
+      await writeAuditLog({
+        actorId: user.id,
+        actorUsername: user.username,
+        action: 'goods.shelf',
+        targetType: 'goods',
+        targetId: id,
+        targetLabel: item.sku,
+        detail: { dataSource: DEMO_DATA_LABEL },
+      }, tx);
+      return result;
     });
     return apiSuccess({ dataSource: DEMO_DATA_LABEL, item: updated }, '上架配置已保存');
   } catch (error) {

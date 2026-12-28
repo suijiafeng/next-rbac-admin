@@ -28,6 +28,7 @@ import {
 } from '@ant-design/icons';
 import { request } from '@/lib/request';
 import type { ApiResponse } from '@/types/request';
+import { canAssignPermission } from '@/lib/permission-map';
 import { formatMembershipNote, type RoleCountSummary } from '@/lib/role-membership';
 import styles from '@/components/permissions-content.module.css';
 
@@ -191,8 +192,8 @@ const PermissionsContent = () => {
   const isSelectedSuperAdminRole = selectedRole?.name.toUpperCase() === 'SUPER_ADMIN';
 
   const groupedPermissions = useMemo(() => {
-    return groupPermissionsByModule(permissionList);
-  }, [permissionList]);
+    return groupPermissionsByModule(permissionList.filter(p => selectedRole && canAssignPermission(selectedRole.name, p.code)));
+  }, [permissionList, selectedRole]);
 
   const loadData = useCallback(async () => {
     setLoadingData(true);

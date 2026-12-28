@@ -45,7 +45,7 @@ beforeEach(() => {
 
 describe('PUT /api/roles/[id]', () => {
   it('成功更新角色', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique
       .mockResolvedValueOnce(MOCK_ROLE)
       .mockResolvedValueOnce({ ...MOCK_ROLE, description: '新描述' });
@@ -58,20 +58,34 @@ describe('PUT /api/roles/[id]', () => {
   });
 
   it('ID 非法时返回 400', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     const res = await PUT(makePutRequest({}), { params: makeParams('abc') });
     expect(res.status).toBe(400);
   });
 
   it('角色不存在时返回 404', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValueOnce(null);
     const res = await PUT(makePutRequest({ description: 'x' }), { params: makeParams('99') });
     expect(res.status).toBe(404);
   });
 
+  it('清空权限和审计共用事务，写审计失败时不能返回成功', async () => {
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
+    mockFindUnique.mockResolvedValue(MOCK_ROLE);
+    const tx = {
+      role: { update: mockUpdate }, rolePermission: { deleteMany: vi.fn() },
+      auditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
+    };
+    mockTransaction.mockImplementation(work => work(tx));
+    const res = await PUT(makePutRequest({ permissionIds: [] }), { params: makeParams('2') });
+    expect(res.status).toBe(500);
+    expect(tx.rolePermission.deleteMany).toHaveBeenCalled();
+    await expect(mockTransaction.mock.results[0].value).rejects.toThrow('audit unavailable');
+  });
+
   it('修改 SUPER_ADMIN 权限时返回 403', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValueOnce({ ...MOCK_ROLE, name: 'SUPER_ADMIN' });
     const res = await PUT(makePutRequest({ permissionIds: [1, 2] }), { params: makeParams('1') });
     expect(res.status).toBe(403);
@@ -86,7 +100,7 @@ describe('PUT /api/roles/[id]', () => {
 
 describe('DELETE /api/roles/[id]', () => {
   it('成功删除角色', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValue({ ...MOCK_ROLE, _count: { userRoles: 0 } });
     mockDelete.mockResolvedValue(undefined);
 
@@ -97,27 +111,27 @@ describe('DELETE /api/roles/[id]', () => {
   });
 
   it('ID 非法时返回 400', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     const res = await DELETE(new Request('http://localhost'), { params: makeParams('-1') });
     expect(res.status).toBe(400);
   });
 
   it('角色不存在时返回 404', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValue(null);
     const res = await DELETE(new Request('http://localhost'), { params: makeParams('99') });
     expect(res.status).toBe(404);
   });
 
   it('SUPER_ADMIN 角色不能删除', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValue({ ...MOCK_ROLE, name: 'SUPER_ADMIN', _count: { userRoles: 1 } });
     const res = await DELETE(new Request('http://localhost'), { params: makeParams('1') });
     expect(res.status).toBe(403);
   });
 
   it('角色下有用户时不能删除', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValue({ ...MOCK_ROLE, _count: { userRoles: 2 } });
     const res = await DELETE(new Request('http://localhost'), { params: makeParams('2') });
     expect(res.status).toBe(400);

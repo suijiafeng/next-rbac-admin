@@ -70,7 +70,7 @@ export const PERMISSIONS = {
 export type PermissionValue =
   (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 
-/** 各角色拥有的权限列表（单一数据源，lib/permission.ts 和 lib/permission-map.ts 均引用此处） */
+/** 首次初始化时的内置角色权限，日常鉴权以实际授权为准。 */
 export const ROLE_PERMISSION_MAP: Record<Role, PermissionValue[]> = {
   [Role.USER]: [
     PERMISSIONS.USER_VIEW,

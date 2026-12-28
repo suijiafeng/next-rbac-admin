@@ -31,6 +31,8 @@ import {
   StopOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
+import { usePermission } from '@/hooks/usePermission';
+import { PERMISSIONS } from '@/constants/permission';
 import { request } from '@/lib/request';
 import { formatDateTime } from '@/lib/format';
 import type { PageResponse } from '@/types/request';
@@ -50,6 +52,8 @@ interface PaginationState {
 }
 
 interface UserTableColumnsOptions {
+  canEdit: boolean;
+  canDelete: boolean;
   onEdit: (record: UserItem) => void;
   onDelete: (record: UserItem) => void;
 }
@@ -161,6 +165,7 @@ function getUserTableColumns(options: UserTableColumnsOptions): ColumnsType<User
               size="small"
               icon={<EditOutlined />}
               className="text-[13px] !text-indigo-600"
+              disabled={!options.canEdit}
               onClick={() => onEdit(record)}
             >
               编辑
@@ -173,12 +178,14 @@ function getUserTableColumns(options: UserTableColumnsOptions): ColumnsType<User
             okButtonProps={{ danger: true, size: 'small' }}
             cancelText="取消"
             placement="topRight"
+            disabled={!options.canDelete}
             onConfirm={() => onDelete(record)}
           >
             <Button
               type="text"
               size="small"
               danger
+              disabled={!options.canDelete}
               icon={<DeleteOutlined />}
               className="text-[13px]"
             >
@@ -477,7 +484,10 @@ export default function UsersPage() {
     message.success(`已导出 ${rows.length} 条`);
   };
 
+  const { hasPermission } = usePermission();
   const columns = getUserTableColumns({
+    canEdit: hasPermission(PERMISSIONS.USER_EDIT),
+    canDelete: hasPermission(PERMISSIONS.USER_DELETE),
     onEdit: handleEdit,
     onDelete: handleDelete,
   });
@@ -495,7 +505,7 @@ export default function UsersPage() {
           </Space>
         )}
         extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate} disabled={!hasPermission(PERMISSIONS.USER_CREATE)}>
             新增用户
           </Button>
         }
@@ -593,6 +603,7 @@ export default function UsersPage() {
                 <Button
                   size="small"
                   icon={<CheckCircleOutlined />}
+                  disabled={!hasPermission(PERMISSIONS.USER_EDIT)}
                   onClick={() => handleBulkToggleStatus(1)}
                   loading={bulkLoading}
                 >
@@ -601,6 +612,7 @@ export default function UsersPage() {
                 <Button
                   size="small"
                   icon={<StopOutlined />}
+                  disabled={!hasPermission(PERMISSIONS.USER_EDIT)}
                   onClick={() => handleBulkToggleStatus(0)}
                   loading={bulkLoading}
                 >
@@ -609,6 +621,7 @@ export default function UsersPage() {
                 <Button
                   size="small"
                   icon={<UserSwitchOutlined />}
+                  disabled={!hasPermission(PERMISSIONS.CHANGE_SUBMIT)}
                   onClick={() => setBulkRoleModalOpen(true)}
                   loading={bulkLoading}
                 >
@@ -625,6 +638,7 @@ export default function UsersPage() {
                   size="small"
                   danger
                   icon={<DeleteOutlined />}
+                  disabled={!hasPermission(PERMISSIONS.USER_DELETE)}
                   onClick={handleBulkDelete}
                   loading={bulkLoading}
                 >

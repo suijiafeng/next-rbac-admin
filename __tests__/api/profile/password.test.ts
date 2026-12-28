@@ -12,7 +12,10 @@ const { mockRequireAdminUser, mockFindUnique, mockUpdate, mockWriteAuditLog, moc
 
 vi.mock('@/lib/permission', () => ({ requireAdminUser: mockRequireAdminUser }));
 vi.mock('@/lib/prisma', () => ({
-  prisma: { user: { findUnique: mockFindUnique, update: mockUpdate } },
+  prisma: {
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({ user: { update: mockUpdate } }),
+    user: { findUnique: mockFindUnique },
+  },
 }));
 vi.mock('@/lib/audit-log', () => ({ writeAuditLog: mockWriteAuditLog }));
 vi.mock('bcryptjs', () => ({ default: { compare: mockBcryptCompare, hash: mockBcryptHash } }));
@@ -63,6 +66,18 @@ describe('POST /api/profile/password', () => {
     const body = await res.json();
     expect(body.code).toBe(0);
     expect(body.message).toBe('密码修改成功');
+  });
+
+  it('审计失败时不能签发新会话', async () => {
+    mockRequireAdminUser.mockResolvedValue(MOCK_USER);
+    mockFindUnique.mockResolvedValue({ id: 1, password: 'hashed' });
+    mockBcryptCompare.mockResolvedValue(true);
+    mockUpdate.mockResolvedValue({ authVersion: 2 });
+    mockWriteAuditLog.mockRejectedValue(new Error('audit unavailable'));
+    const res = await POST(makeRequest({ oldPassword: 'old123', newPassword: 'new456' }));
+    expect(res.status).toBe(500);
+    expect(mockWriteAuditLog.mock.calls[0][1].user.update).toBe(mockUpdate);
+    expect(mockCreateToken).not.toHaveBeenCalled();
   });
 
   it('旧密码或新密码为空时返回 400', async () => {

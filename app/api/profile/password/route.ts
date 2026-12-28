@@ -45,22 +45,26 @@ export async function POST(request: Request) {
     }
 
     // 改密时 authVersion +1，使其它设备上的旧会话立即失效
-    const updated = await prisma.user.update({
-      where: { id: currentUser.id },
-      data: {
-        password: await bcrypt.hash(newPassword, 10),
-        authVersion: { increment: 1 },
-      },
-      select: { authVersion: true },
-    });
+    const hash = await bcrypt.hash(newPassword, 10);
+    const updated = await prisma.$transaction(async tx => {
+      const updated = await tx.user.update({
+        where: { id: currentUser.id },
+        data: {
+          password: hash,
+          authVersion: { increment: 1 },
+        },
+        select: { authVersion: true },
+      });
 
-    writeAuditLog({
-      actorId: currentUser.id,
-      actorUsername: currentUser.username,
-      action: 'user.password_change',
-      targetType: 'user',
-      targetId: currentUser.id,
-      targetLabel: currentUser.username,
+      await writeAuditLog({
+        actorId: currentUser.id,
+        actorUsername: currentUser.username,
+        action: 'user.password_change',
+        targetType: 'user',
+        targetId: currentUser.id,
+        targetLabel: currentUser.username,
+      }, tx);
+      return updated;
     });
 
     // 用最新 authVersion 给当前设备重新签发会话，避免改密后把自己也登出

@@ -5,6 +5,8 @@ export type AuditAction =
   | 'role.grant_admin'
   | 'role.revoke_admin'
   | 'user.create'
+  | 'user.update'
+  | 'role.permissions'
   | 'user.delete'
   | 'user.suspend'
   | 'user.unsuspend'
@@ -32,7 +34,7 @@ export interface AuditLogInput {
   actorId: number | null;
   actorUsername: string;
   action: AuditAction;
-  targetType: 'user' | 'settings' | 'exam' | 'goods';
+  targetType: 'user' | 'role' | 'settings' | 'exam' | 'goods';
   targetId?: string | number | null;
   targetLabel?: string | null;
   detail?: unknown;

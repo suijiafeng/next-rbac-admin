@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { validPermissionIds } from '@/lib/role-permissions';
+import { canAssignPermission } from '@/lib/permission-map';
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS } from '@/constants/permission';
@@ -43,7 +45,7 @@ export async function GET() {
       description: r.description,
       createdAt: r.createdAt,
       userCount: r._count.userRoles,
-      permissions: r.rolePermissions.map((rp) => rp.permission),
+      permissions: r.rolePermissions.map((rp) => rp.permission).filter(p => canAssignPermission(r.name, p.code)),
     }));
 
     const summary = summarizeRoleMemberships(
@@ -84,6 +86,13 @@ export async function POST(request: Request) {
 
     const exists = await prisma.role.findUnique({ where: { name } });
     if (exists) return apiError('角色标识已存在', 400);
+
+    if (['SUPER_ADMIN', 'ADMIN', 'USER'].includes(name.trim().toUpperCase())) {
+      return apiError('系统角色名称不能重复使用', 400);
+    }
+    if (permissionIds !== undefined && !(await validPermissionIds(name, permissionIds))) {
+      return apiError('包含不可分配的权限', 400);
+    }
 
     const role = await prisma.role.create({
       data: {

@@ -1,3 +1,6 @@
+import { writeAuditLog } from '@/lib/audit-log';
+import { validPermissionIds } from '@/lib/role-permissions';
+import { canAssignPermission } from '@/lib/permission-map';
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS } from '@/constants/permission';
@@ -10,7 +13,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requirePermission(PERMISSIONS.ROLE_EDIT);
+    const { user: actor } = await requirePermission(PERMISSIONS.ROLE_EDIT);
 
     const { id } = await params;
     const roleId = Number(id);
@@ -31,10 +34,14 @@ export async function PUT(
       return apiError('超级管理员权限不能被修改', 403);
     }
 
+    if (permissionIds !== undefined && !(await validPermissionIds(exists.name, permissionIds))) {
+      return apiError('包含不可分配的权限', 400);
+    }
+
     await prisma.$transaction(async (tx) => {
       await tx.role.update({
         where: { id: roleId },
-        data: { description: description ?? null },
+        data: { description, updatedAt: new Date() },
       });
 
       if (permissionIds !== undefined) {
@@ -44,6 +51,15 @@ export async function PUT(
             data: permissionIds.map((pid) => ({ roleId, permissionId: pid })),
           });
         }
+        await writeAuditLog({
+          actorId: actor.id,
+          actorUsername: actor.username,
+          action: 'role.permissions',
+          targetType: 'role',
+          targetId: roleId,
+          targetLabel: exists.name,
+          detail: { permissionIds },
+        }, tx);
       }
     });
 
@@ -68,7 +84,7 @@ export async function PUT(
         description: updated!.description,
         createdAt: updated!.createdAt,
         userCount: updated!._count.userRoles,
-        permissions: updated!.rolePermissions.map((rp) => rp.permission),
+        permissions: updated!.rolePermissions.map((rp) => rp.permission).filter(p => canAssignPermission(updated!.name, p.code)),
       },
       '更新成功',
     );

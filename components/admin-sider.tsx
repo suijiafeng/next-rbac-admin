@@ -1,5 +1,7 @@
 'use client';
 
+import { useAuthContext } from './providers/AuthProvider';
+import { canRoleOpenTab } from '@/lib/tab-access';
 import { Layout, Menu } from 'antd';
 import {
   DashboardOutlined,
@@ -37,7 +39,6 @@ interface MenuItemConfig {
   icon: React.ReactNode;
   label: string;
   group: string;
-  roles: Role[];
 }
 
 const menuConfig: MenuItemConfig[] = [
@@ -46,105 +47,90 @@ const menuConfig: MenuItemConfig[] = [
     icon: <DashboardOutlined />,
     label: '治理概览',
     group: '工作台',
-    roles: ['USER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/users',
     icon: <UserOutlined />,
     label: '用户管理',
     group: '权限治理',
-    roles: ['ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/permissions',
     icon: <SafetyCertificateOutlined />,
     label: '权限管理',
     group: '权限治理',
-    roles: ['SUPER_ADMIN'],
   },
   {
     key: '/approvals',
     icon: <CheckCircleOutlined />,
     label: '审批中心',
     group: '权限治理',
-    roles: ['ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/temp-grants',
     icon: <ClockCircleOutlined />,
     label: '临时授权',
     group: '权限治理',
-    roles: ['ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/audit',
     icon: <AuditOutlined />,
     label: '审计日志',
     group: '权限治理',
-    roles: ['SUPER_ADMIN'],
   },
   {
     key: '/settings',
     icon: <SettingOutlined />,
     label: '系统设置',
     group: '系统',
-    roles: ['SUPER_ADMIN'],
   },
   {
     key: '/feedback',
     icon: <MessageOutlined />,
     label: '意见反馈',
     group: '其他',
-    roles: ['USER', 'ADMIN'],
   },
   {
     key: '/exams',
     icon: <FormOutlined />,
     label: '培训考试',
     group: '培训考试',
-    roles: ['USER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/exam-points',
     icon: <TrophyOutlined />,
     label: '考试积分',
     group: '培训考试',
-    roles: ['USER', 'ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/exam-stats',
     icon: <BarChartOutlined />,
     label: '成绩看板',
     group: '培训考试',
-    roles: ['ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/goods-entry',
     icon: <ShoppingOutlined />,
     label: '货品录入',
     group: '货品',
-    roles: ['ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/goods-review',
     icon: <AuditOutlined />,
     label: '货品审核',
     group: '货品',
-    roles: ['SUPER_ADMIN'],
   },
   {
     key: '/goods-listing',
     icon: <ShopOutlined />,
     label: '上架配置',
     group: '货品',
-    roles: ['ADMIN', 'SUPER_ADMIN'],
   },
   {
     key: '/ops',
     icon: <FundOutlined />,
     label: '运营看板',
     group: '运营',
-    roles: ['ADMIN', 'SUPER_ADMIN'],
   },
 ];
 
@@ -152,9 +138,10 @@ export default function AdminSider(props: AdminSiderProps) {
   const { collapsed, role } = props;
   const pathname = usePathname();
   const router = useRouter();
+  const { permissions } = useAuthContext();
   const visibleMenus = useMemo(
-    () => menuConfig.filter((item) => item.roles.includes(role)),
-    [role],
+    () => menuConfig.filter((item) => canRoleOpenTab(role, item.key, permissions)),
+    [role, permissions],
   );
 
   useEffect(() => {

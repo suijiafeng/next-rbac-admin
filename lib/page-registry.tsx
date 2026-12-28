@@ -39,11 +39,11 @@ export const PAGE_REGISTRY: Record<string, PageEntry> = {
   '/dashboard': { Component: DashboardContent },
   '/users': {
     Component: UsersContent,
-    guard: { allowedRoles: [Role.SUPER_ADMIN, Role.ADMIN], fallback: <NoPermission /> },
+    guard: { permissions: [PERMISSIONS.USER_VIEW], fallback: <NoPermission /> },
   },
   '/permissions': {
     Component: PermissionsContent,
-    guard: { permissions: [PERMISSIONS.ROLE_VIEW], fallback: <NoPermission /> },
+    guard: { allowedRoles: [Role.SUPER_ADMIN], permissions: [PERMISSIONS.ROLE_VIEW], fallback: <NoPermission /> },
   },
   '/approvals': {
     Component: ApprovalsContent,
@@ -111,6 +111,7 @@ export function renderRegistryPage(key: string): React.ReactNode {
   if (!guard) return node;
   return (
     <PermissionGuard
+      pageKey={key}
       allowedRoles={guard.allowedRoles}
       permissions={guard.permissions}
       fallback={guard.fallback}

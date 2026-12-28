@@ -2,8 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import OpsCharts from '@/components/ops/ops-charts';
 import { getCurrentAdminUser } from '@/lib/admin-user';
-import { hasPermission } from '@/lib/permission';
-import { PERMISSIONS, Role } from '@/constants/permission';
+import { PERMISSIONS } from '@/constants/permission';
 import { opsSnapshot, parseOpsRange, parseOpsView, type OpsRange, type OpsView } from '@/lib/ops/metrics';
 import './ops.css';
 
@@ -23,7 +22,7 @@ export default async function OpsPage({
 }) {
   const user = await getCurrentAdminUser();
   if (!user) redirect('/login');
-  if (!hasPermission(user.role as Role, PERMISSIONS.OPS_VIEW)) {
+  if (!user.permissions.includes(PERMISSIONS.OPS_VIEW)) {
     return <main className="ops-page"><h1>无权限</h1></main>;
   }
 

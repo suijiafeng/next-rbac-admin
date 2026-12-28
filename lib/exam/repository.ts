@@ -73,9 +73,9 @@ export async function getExamPaper(id: string): Promise<ExamPaper | null> {
   return row ? toPaper(row) : null;
 }
 
-export async function updateExamPaperStatus(id: string, status: PaperStatus): Promise<ExamPaper | null> {
+export async function updateExamPaperStatus(tx: Prisma.TransactionClient, id: string, status: PaperStatus): Promise<ExamPaper | null> {
   try {
-    const row = await prisma.examPaper.update({ where: { id }, data: { status } });
+    const row = await tx.examPaper.update({ where: { id }, data: { status } });
     return toPaper(row);
   } catch {
     return null;

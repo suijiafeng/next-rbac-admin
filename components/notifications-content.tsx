@@ -42,6 +42,8 @@ interface AuditLogItem {
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   'user.create': { label: '新增用户', color: 'cyan' },
+  'user.update': { label: '编辑用户', color: 'cyan' },
+  'role.permissions': { label: '调整角色权限', color: 'cyan' },
   'user.delete': { label: '删除用户', color: 'red' },
   'role.grant_admin': { label: '授予管理员', color: 'blue' },
   'role.revoke_admin': { label: '撤销管理员', color: 'orange' },
@@ -65,11 +67,14 @@ const ACTION_LABELS: Record<string, { label: string; color: string }> = {
 
 const TARGET_TYPE_LABELS: Record<string, { label: string; color: string }> = {
   user: { label: '用户', color: 'blue' },
+  role: { label: '角色', color: 'blue' },
   settings: { label: '系统设置', color: 'purple' },
 };
 
 const ACTION_RISK: Record<string, { label: string; color: string }> = {
   'user.delete': { label: '高', color: 'red' },
+  'user.update': { label: '低', color: 'green' },
+  'role.permissions': { label: '高', color: 'volcano' },
   'role.grant_admin': { label: '高', color: 'volcano' },
   'role.revoke_admin': { label: '中', color: 'orange' },
   'user.suspend': { label: '中', color: 'gold' },

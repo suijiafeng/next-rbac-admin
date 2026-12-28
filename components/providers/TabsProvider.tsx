@@ -8,6 +8,8 @@ import {
   useMemo,
   useState,
 } from 'react';
+import { useAuthContext } from './AuthProvider';
+import type { PermissionValue } from '@/constants/permission';
 import { usePathname, useRouter } from 'next/navigation';
 import { pathnameToTabKey, resolvePageMeta } from '@/lib/page-meta';
 import {
@@ -57,7 +59,7 @@ function isStoredTab(value: unknown): value is TabItem {
   return typeof tab.key === 'string' && typeof tab.path === 'string' && typeof tab.label === 'string';
 }
 
-function loadStoredTabs(userId: number, role: string): TabItem[] {
+function loadStoredTabs(userId: number, role: string, permissions: PermissionValue[]): TabItem[] {
   if (typeof window === 'undefined') return [HOME_TAB];
   try {
     // 旧键不区分用户。读到就丢掉，避免上一位用户的标签被下一位接着用。
@@ -66,7 +68,7 @@ function loadStoredTabs(userId: number, role: string): TabItem[] {
     if (!raw) return [HOME_TAB];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [HOME_TAB];
-    const stored = filterTabsForRole(parsed.filter(isStoredTab), role);
+    const stored = filterTabsForRole(parsed.filter(isStoredTab), role, permissions);
     if (stored.length === 0) return [HOME_TAB];
     const hasHome = stored.some((tab) => tab.key === HOME_TAB.key);
     const next = hasHome ? stored : [HOME_TAB, ...stored];
@@ -85,6 +87,7 @@ export function TabsProvider({
   userId: number;
   role: string;
 }) {
+  const { permissions } = useAuthContext();
   const pathname = usePathname();
   const router = useRouter();
 
@@ -95,9 +98,9 @@ export function TabsProvider({
 
   // 按当前用户恢复，并丢掉该角色打不开的标签
   useEffect(() => {
-    setTabs(loadStoredTabs(userId, role));
+    setTabs(loadStoredTabs(userId, role, permissions));
     setHydratedUserId(userId);
-  }, [role, userId]);
+  }, [role, userId, permissions]);
 
   // 只在恢复完成之后写入该用户自己的键，避免把上一位用户的标签写进来
   useEffect(() => {
@@ -118,7 +121,7 @@ export function TabsProvider({
     setTabs((prev) => {
       // 当前地址对应的标签保留（直接打开无权限页面时仍要画出 403），其余无权限标签丢掉
       const visible = prev.filter(
-        (tab) => tab.key === key || canRoleOpenTab(role, tab.key),
+        (tab) => tab.key === key || canRoleOpenTab(role, tab.key, permissions),
       );
       const base = visible.some((tab) => tab.key === HOME_TAB.key) ? visible : [HOME_TAB, ...visible];
       const exists = base.find((tab) => tab.key === key);
@@ -137,7 +140,7 @@ export function TabsProvider({
       ];
     });
     setActiveKey(key);
-  }, [pathname, role]);
+  }, [pathname, role, permissions]);
 
   const openTab = useCallback(
     (path: string) => {

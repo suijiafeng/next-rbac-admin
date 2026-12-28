@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const {
   mockRequirePermission,
-  mockGetCurrentAdminUser,
   mockFindUnique,
   mockFindFirst,
   mockUpdate,
@@ -10,7 +9,6 @@ const {
   mockWriteAuditLog,
 } = vi.hoisted(() => ({
   mockRequirePermission: vi.fn(),
-  mockGetCurrentAdminUser: vi.fn(),
   mockFindUnique: vi.fn(),
   mockFindFirst: vi.fn(),
   mockUpdate: vi.fn(),
@@ -19,9 +17,9 @@ const {
 }));
 
 vi.mock('@/lib/permission', () => ({ requirePermission: mockRequirePermission }));
-vi.mock('@/lib/admin-user', () => ({ getCurrentAdminUser: mockGetCurrentAdminUser }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({ user: { update: mockUpdate, delete: mockDelete } }),
     user: {
       findUnique: mockFindUnique,
       findFirst: mockFindFirst,
@@ -58,7 +56,6 @@ function makeRequest(method: string, body?: object) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequirePermission.mockResolvedValue({ user: ACTOR, role: 'SUPER_ADMIN', permissions: [] });
-  mockGetCurrentAdminUser.mockResolvedValue(ACTOR);
   mockFindUnique.mockResolvedValue(RAW_USER);
   mockFindFirst.mockResolvedValue(null);
   mockUpdate.mockResolvedValue(RAW_USER);
@@ -143,8 +140,16 @@ describe('PUT /api/users/[id]', () => {
     expect(mockWriteAuditLog.mock.calls[0][0].action).toBe('user.suspend');
   });
 
-  it('状态未变时不写审计日志', async () => {
+  it('修改资料时只记录变化的字段名，审计与修改共用事务', async () => {
     const res = await PUT(makeRequest('PUT', BODY), ctx('2'));
+    expect(res.status).toBe(200);
+    expect(mockWriteAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'user.update', detail: { fields: ['username', 'nickname'] },
+    }), expect.objectContaining({ user: expect.objectContaining({ update: mockUpdate }) }));
+  });
+
+  it('资料和状态都未变时不写审计日志', async () => {
+    const res = await PUT(makeRequest('PUT', RAW_USER), ctx('2'));
     expect(res.status).toBe(200);
     expect(mockWriteAuditLog).not.toHaveBeenCalled();
   });

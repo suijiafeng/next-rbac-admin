@@ -18,6 +18,15 @@ vi.mock('@/lib/permission', () => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    async $transaction(work: (tx: unknown) => Promise<unknown>) {
+      const snapshot = examDb.papers.map(row => ({ ...row }));
+      try {
+        return await work(this);
+      } catch (error) {
+        examDb.papers = snapshot;
+        throw error;
+      }
+    },
     auditLog: { create: mockAuditCreate },
     examPaper: {
       findMany: async () => examDb.papers.map((paper) => ({ ...paper })),
@@ -121,6 +130,19 @@ describe('考试路由权限', () => {
     expect(mockAuditCreate).toHaveBeenCalledOnce();
     const stored = examDb.papers.find((paper) => paper.id === 'demo-pending');
     expect(stored?.status).toBe('APPROVED');
+  });
+
+  it('试卷审批的审计写入失败时回滚状态', async () => {
+    asUser('SUPER_ADMIN', 'super_admin');
+    mockAuditCreate.mockRejectedValueOnce(new Error('audit unavailable'));
+    const result = await decidePaper(
+      new Request('http://localhost/api/exams/papers/demo-pending/decision', {
+        method: 'POST', body: JSON.stringify({ action: 'approve' }),
+      }),
+      { params: { id: 'demo-pending' } },
+    );
+    expect(result.status).toBe(500);
+    expect(examDb.papers.find(paper => paper.id === 'demo-pending')?.status).toBe('PENDING');
   });
 
   it('出题人不能通过自己的待审批试卷', async () => {

@@ -251,7 +251,7 @@ export default function TempGrantsContent() {
         </Space>
       }
       extra={
-        <Button type="primary" icon={<PlusOutlined />} onClick={openModal}>
+        <Button type="primary" icon={<PlusOutlined />} onClick={openModal} disabled={!hasPermission(PERMISSIONS.TEMP_GRANT) || !hasPermission(PERMISSIONS.USER_VIEW)}>
           授予临时权限
         </Button>
       }

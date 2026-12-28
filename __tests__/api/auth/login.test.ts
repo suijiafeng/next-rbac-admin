@@ -60,7 +60,7 @@ const BASE_USER = {
   nickname: 'Alice',
   status: 1,
   authVersion: 1,
-  userRoles: [{ role: { name: 'USER' } }],
+  userRoles: [{ role: { name: 'USER', rolePermissions: [{ permission: { code: 'user:view' } }, { permission: { code: 'exam:take' } }] } }],
 };
 
 beforeEach(() => {
@@ -136,7 +136,7 @@ describe('POST /api/auth/login', () => {
   it('已过期的临时管理员登录后按普通用户授权', async () => {
     mockFindFirst.mockResolvedValue({
       ...BASE_USER,
-      userRoles: [{ role: { name: 'USER' } }, { role: { name: 'ADMIN' } }],
+      userRoles: [{ role: { name: 'USER', rolePermissions: [{ permission: { code: 'user:view' } }, { permission: { code: 'exam:take' } }] } }, { role: { name: 'ADMIN', rolePermissions: [{ permission: { code: 'user:create' } }] } }],
     });
     mockGrantFindMany.mockResolvedValue([
       {

@@ -17,18 +17,21 @@ export async function POST(_request: Request, context: { params: { id: string } 
     if (item.reviewStatus !== 'DRAFT' && item.reviewStatus !== 'REJECTED') {
       return apiError('当前状态不能提交审核', 400);
     }
-    const updated = await prisma.goodsItem.update({
-      where: { id },
-      data: { reviewStatus: 'PENDING' },
-    });
-    await writeAuditLog({
-      actorId: user.id,
-      actorUsername: user.username,
-      action: 'goods.submit',
-      targetType: 'goods',
-      targetId: id,
-      targetLabel: item.sku,
-      detail: { dataSource: DEMO_DATA_LABEL },
+    const updated = await prisma.$transaction(async tx => {
+      const result = await tx.goodsItem.update({
+        where: { id },
+        data: { reviewStatus: 'PENDING' },
+      });
+      await writeAuditLog({
+        actorId: user.id,
+        actorUsername: user.username,
+        action: 'goods.submit',
+        targetType: 'goods',
+        targetId: id,
+        targetLabel: item.sku,
+        detail: { dataSource: DEMO_DATA_LABEL },
+      }, tx);
+      return result;
     });
     return apiSuccess({ dataSource: DEMO_DATA_LABEL, item: updated }, '已提交审核');
   } catch (error) {

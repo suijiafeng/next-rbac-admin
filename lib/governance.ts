@@ -22,7 +22,7 @@ export interface Risk {
 export function evalRoleChangeRisks(input: { fromRole: string; toRole: string }): Risk[] {
   const risks: Risk[] = [];
   if (input.fromRole === 'USER' && input.toRole === 'ADMIN') {
-    risks.push({ level: 'medium', text: '普通用户提升为管理员，将获得用户与角色管理能力' });
+    risks.push({ level: 'medium', text: '将提升为管理员，请核对新增权限和使用范围' });
   }
   if (input.toRole === 'SUPER_ADMIN') {
     risks.push({ level: 'high', text: '提升为超级管理员，将拥有包括删除在内的全部权限' });

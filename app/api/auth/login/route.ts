@@ -6,10 +6,9 @@ import {
   createAdminSessionToken,
   getAdminSessionCookieOptions,
 } from '@/lib/session';
-import { getPermissionsByRole } from '@/lib/permission';
+import { accessRoleSelect } from '@/lib/permission-map';
 import { Role } from '@/constants/permission';
-import { resolveRoleFromNames } from '@/lib/user-role';
-import { applyActiveTempGrants } from '@/lib/admin-user';
+import { resolveUserAccess } from '@/lib/admin-user';
 import { apiError } from '@/lib/api-response';
 import {
   isLockedOut,
@@ -55,9 +54,7 @@ export async function POST(request: Request) {
         userRoles: {
           select: {
             role: {
-              select: {
-                name: true,
-              },
+              select: accessRoleSelect,
             },
           },
         },
@@ -80,12 +77,7 @@ export async function POST(request: Request) {
       return apiError('用户名或密码错误', 401);
     }
 
-    const roleNames = await applyActiveTempGrants(
-      adminUser.id,
-      adminUser.userRoles.map((item) => item.role.name),
-    );
-    const role = resolveRoleFromNames(roleNames) as Role;
-    const permissions = getPermissionsByRole(role);
+    const { role, permissions } = await resolveUserAccess(adminUser.id, adminUser.userRoles);
 
     const maintenanceSetting = await prisma.systemSetting.findUnique({
       where: { key: 'maintenance_mode' },

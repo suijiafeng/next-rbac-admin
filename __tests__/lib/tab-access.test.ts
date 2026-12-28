@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ROLE_PERMISSION_MAP } from '@/constants/permission';
 import { canRoleOpenTab, filterTabsForRole, tabsStorageKey } from '@/lib/tab-access';
 
 const SUPER_ADMIN_TABS = [
@@ -12,6 +13,20 @@ const SUPER_ADMIN_TABS = [
 ];
 
 describe('canRoleOpenTab', () => {
+  it('已授权的页面可用，撤销权限后菜单和历史标签同时移除', () => {
+    expect(canRoleOpenTab('ADMIN', '/temp-grants', [])).toBe(false);
+    expect(canRoleOpenTab('USER', '/ops', ['ops:view'])).toBe(true);
+    expect(filterTabsForRole([{ key: '/users' }, { key: '/ops' }], 'ADMIN', ['ops:view'])).toEqual([{ key: '/ops' }]);
+  });
+
+  it('超级管理员没有提交反馈和学员答题入口', () => {
+    for (const path of ['/feedback', '/exam-take', '/exam-result']) {
+      expect(canRoleOpenTab('SUPER_ADMIN', path, ROLE_PERMISSION_MAP.SUPER_ADMIN)).toBe(false);
+    }
+    expect(canRoleOpenTab('USER', '/users', ROLE_PERMISSION_MAP.USER)).toBe(false);
+    expect(canRoleOpenTab('ADMIN', '/permissions', ROLE_PERMISSION_MAP.ADMIN)).toBe(false);
+  });
+
   it('普通用户打不开超级管理员留下的治理页', () => {
     expect(canRoleOpenTab('USER', '/users')).toBe(false);
     expect(canRoleOpenTab('USER', '/permissions')).toBe(false);

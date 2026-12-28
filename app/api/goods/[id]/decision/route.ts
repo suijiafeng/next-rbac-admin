@@ -25,18 +25,21 @@ export async function POST(request: Request, context: { params: { id: string } }
     if (item.reviewStatus !== 'PENDING') return apiError('只有待审核货品可以审批', 400);
     if (item.authorUsername === user.username) return apiError('不能审批自己录入的货品', 403);
     const reviewStatus = body.decision === 'approve' ? 'APPROVED' : 'REJECTED';
-    const updated = await prisma.goodsItem.update({
-      where: { id },
-      data: { reviewStatus, reviewerUsername: user.username },
-    });
-    await writeAuditLog({
-      actorId: user.id,
-      actorUsername: user.username,
-      action: body.decision === 'approve' ? 'goods.approve' : 'goods.reject',
-      targetType: 'goods',
-      targetId: id,
-      targetLabel: item.sku,
-      detail: { dataSource: DEMO_DATA_LABEL },
+    const updated = await prisma.$transaction(async tx => {
+      const result = await tx.goodsItem.update({
+        where: { id },
+        data: { reviewStatus, reviewerUsername: user.username },
+      });
+      await writeAuditLog({
+        actorId: user.id,
+        actorUsername: user.username,
+        action: body.decision === 'approve' ? 'goods.approve' : 'goods.reject',
+        targetType: 'goods',
+        targetId: id,
+        targetLabel: item.sku,
+        detail: { dataSource: DEMO_DATA_LABEL },
+      }, tx);
+      return result;
     });
     return apiSuccess({ dataSource: DEMO_DATA_LABEL, item: updated }, body.decision === 'approve' ? '已通过' : '已驳回');
   } catch (error) {

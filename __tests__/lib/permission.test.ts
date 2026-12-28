@@ -21,6 +21,7 @@ const MOCK_USER = {
   username: 'admin',
   nickname: '管理员',
   role: 'ADMIN',
+  permissions: [PERMISSIONS.USER_VIEW],
   email: null,
   avatar: null,
   status: 1,
@@ -128,6 +129,11 @@ describe('requirePermission', () => {
     expect(auth.user).toEqual(MOCK_USER);
   });
 
+  it('鉴权使用当前授权列表，默认有权但已被撤销的操作也拒绝', async () => {
+    mockGetCurrentAdminUser.mockResolvedValue(MOCK_USER);
+    await expect(requirePermission(PERMISSIONS.USER_CREATE)).rejects.toThrow('无权限');
+  });
+
   it('无权限时抛出 "无权限"（ADMIN 无 user:delete）', async () => {
     mockGetCurrentAdminUser.mockResolvedValue(MOCK_USER);
     await expect(requirePermission(PERMISSIONS.USER_DELETE)).rejects.toThrow('无权限');
@@ -139,7 +145,7 @@ describe('requirePermission', () => {
   });
 
   it('SUPER_ADMIN 拥有所有权限，任意权限均通过', async () => {
-    mockGetCurrentAdminUser.mockResolvedValue({ ...MOCK_USER, role: 'SUPER_ADMIN' });
+    mockGetCurrentAdminUser.mockResolvedValue({ ...MOCK_USER, role: 'SUPER_ADMIN', permissions: Object.values(PERMISSIONS) });
     for (const perm of Object.values(PERMISSIONS)) {
       await expect(requirePermission(perm)).resolves.toBeTruthy();
     }

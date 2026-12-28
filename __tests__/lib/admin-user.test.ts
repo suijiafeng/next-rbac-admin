@@ -11,6 +11,10 @@ const { mockGetAdminSession, mockFindUnique, mockFindManyGrants } = vi.hoisted((
 vi.mock('@/lib/auth', () => ({ getAdminSession: mockGetAdminSession }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
+      user: { findUnique: mockFindUnique },
+      tempGrant: { findMany: mockFindManyGrants },
+    }),
     user: { findUnique: mockFindUnique },
     tempGrant: { findMany: mockFindManyGrants },
   },
@@ -26,7 +30,7 @@ const BASE_USER = {
   authVersion: 1,
   createdAt: new Date(),
   updatedAt: new Date(),
-  userRoles: [{ role: { name: 'ADMIN' } }],
+  userRoles: [{ role: { name: 'ADMIN', rolePermissions: [{ permission: { code: 'user:create' } }] } }],
 };
 
 beforeEach(() => {
@@ -238,7 +242,7 @@ describe('getCurrentAdminUser', () => {
     mockGetAdminSession.mockResolvedValue({ userId: 1, authVersion: 1 });
     mockFindUnique.mockResolvedValue({
       ...BASE_USER,
-      userRoles: [{ role: { name: 'USER' } }, { role: { name: 'ADMIN' } }],
+      userRoles: [{ role: { name: 'USER', rolePermissions: [{ permission: { code: 'user:view' } }, { permission: { code: 'exam:take' } }] } }, { role: { name: 'ADMIN', rolePermissions: [{ permission: { code: 'user:create' } }] } }],
     });
     mockFindManyGrants.mockResolvedValue([
       {
@@ -249,13 +253,15 @@ describe('getCurrentAdminUser', () => {
     ]);
     const user = await getCurrentAdminUser();
     expect(user?.role).toBe('USER');
+    expect(user?.temporaryAdmin).toBe(false);
+    expect(user?.permissions).not.toContain('user:create');
   });
 
   it('未过期的临时管理员仍然是 ADMIN', async () => {
     mockGetAdminSession.mockResolvedValue({ userId: 1, authVersion: 1 });
     mockFindUnique.mockResolvedValue({
       ...BASE_USER,
-      userRoles: [{ role: { name: 'USER' } }, { role: { name: 'ADMIN' } }],
+      userRoles: [{ role: { name: 'USER', rolePermissions: [{ permission: { code: 'user:view' } }, { permission: { code: 'exam:take' } }] } }, { role: { name: 'ADMIN', rolePermissions: [{ permission: { code: 'user:create' } }] } }],
     });
     mockFindManyGrants.mockResolvedValue([
       {
@@ -266,6 +272,29 @@ describe('getCurrentAdminUser', () => {
     ]);
     const user = await getCurrentAdminUser();
     expect(user?.role).toBe('ADMIN');
+    expect(user?.temporaryAdmin).toBe(true);
+    expect(user?.permissions).toEqual(['user:create']);
+  });
+
+  it('角色保留，权限清空立即生效，不退回默认授权', async () => {
+    mockGetAdminSession.mockResolvedValue({ userId: 1, authVersion: 1 });
+    mockFindUnique.mockResolvedValueOnce(BASE_USER).mockResolvedValueOnce({
+      ...BASE_USER, userRoles: [{ role: { name: 'ADMIN', rolePermissions: [] } }],
+    });
+    expect((await getCurrentAdminUser())?.permissions).toEqual(['user:create']);
+    expect((await getCurrentAdminUser())?.permissions).toEqual([]);
+  });
+
+  it('旧库的角色编辑、审批权限不能开放给管理员，自定义业务授权可用', async () => {
+    mockGetAdminSession.mockResolvedValue({ userId: 1, authVersion: 1 });
+    mockFindUnique.mockResolvedValue({
+      ...BASE_USER,
+      userRoles: [
+        { role: { name: 'ADMIN', rolePermissions: ['role:edit', 'change:approve'].map(code => ({ permission: { code } })) } },
+        { role: { name: 'operator', rolePermissions: [{ permission: { code: 'ops:view' } }] } },
+      ],
+    });
+    expect((await getCurrentAdminUser())?.permissions).toEqual(['ops:view']);
   });
 
   it('临时授权查询失败时拒绝鉴权', async () => {

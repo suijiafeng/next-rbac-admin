@@ -50,6 +50,8 @@ const chartTooltipProps = {
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   'user.create': { label: '新增用户', color: 'cyan' },
+  'user.update': { label: '编辑用户', color: 'cyan' },
+  'role.permissions': { label: '调整角色权限', color: 'cyan' },
   'user.delete': { label: '删除用户', color: 'red' },
   'role.grant_admin': { label: '授予管理员', color: 'blue' },
   'role.revoke_admin': { label: '撤销管理员', color: 'orange' },

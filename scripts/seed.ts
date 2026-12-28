@@ -5,7 +5,7 @@ loadEnv({ path: '.env' });
 
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { PERMISSIONS } from '../constants/permission';
+import { initialRoles } from './initial-roles';
 import { seedExamRows } from '../lib/exam/seed-db';
 
 const prisma = new PrismaClient();
@@ -13,140 +13,10 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('🌱 开始初始化 RBAC 数据...');
 
-  /**
-   * 1. 创建角色
-   */
-  const roles = [
-    { name: 'SUPER_ADMIN', description: '超级管理员 - 拥有所有权限' },
-    { name: 'ADMIN', description: '管理员 - 拥有大部分管理权限' },
-    { name: 'USER', description: '普通用户 - 基本查看权限' },
-  ];
-
-  for (const role of roles) {
-    await prisma.role.upsert({
-      where: { name: role.name },
-      update: {},
-      create: role,
-    });
-  }
-
-  console.log('✅ 角色初始化完成');
-
-  /**
-   * 2. 创建权限
-   */
-  const permissions = [
-    // 用户模块权限
-    { code: PERMISSIONS.USER_VIEW, name: '查看用户', description: '可以查看用户列表和详情' },
-    { code: PERMISSIONS.USER_CREATE, name: '创建用户', description: '可以创建新用户' },
-    { code: PERMISSIONS.USER_EDIT, name: '编辑用户', description: '可以编辑用户信息' },
-    { code: PERMISSIONS.USER_DELETE, name: '删除用户', description: '可以删除用户' },
-
-    // 设置模块权限
-    { code: PERMISSIONS.SETTINGS_VIEW, name: '查看设置', description: '可以查看系统设置' },
-    { code: PERMISSIONS.SETTINGS_EDIT, name: '编辑设置', description: '可以修改系统设置' },
-
-    // 角色模块权限
-    { code: PERMISSIONS.ROLE_VIEW, name: '查看角色', description: '可以查看角色列表和详情' },
-    { code: PERMISSIONS.ROLE_CREATE, name: '创建角色', description: '可以创建新角色' },
-    { code: PERMISSIONS.ROLE_EDIT, name: '编辑角色', description: '可以编辑角色信息和权限' },
-    { code: PERMISSIONS.ROLE_DELETE, name: '删除角色', description: '可以删除角色' },
-  ];
-
-  for (const permission of permissions) {
-    await prisma.permission.upsert({
-      where: { code: permission.code },
-      update: {},
-      create: permission,
-    });
-  }
-
-  console.log('✅ 权限初始化完成');
-
-  /**
-   * 3. 绑定角色权限
-   */
-
-  // 查询角色
-  const superAdminRole = await prisma.role.findUnique({
-    where: { name: 'SUPER_ADMIN' },
-  });
-
-  const adminRole = await prisma.role.findUnique({
-    where: { name: 'ADMIN' },
-  });
-
-  const userRole = await prisma.role.findUnique({
-    where: { name: 'USER' },
-  });
-
-  // 查询所有权限
-  const allPermissions = await prisma.permission.findMany();
-
-  // SUPER_ADMIN 拥有全部权限
-  for (const permission of allPermissions) {
-    await prisma.rolePermission.upsert({
-      where: {
-        roleId_permissionId: {
-          roleId: superAdminRole!.id,
-          permissionId: permission.id,
-        },
-      },
-      update: {},
-      create: {
-        roleId: superAdminRole!.id,
-        permissionId: permission.id,
-      },
-    });
-  }
-
-  console.log('✅ SUPER_ADMIN 权限绑定完成');
-
-  // ADMIN 拥有除删除权限外的所有权限
-  const adminPermissions = allPermissions.filter(
-    (p) => !p.code.includes('delete'),
+  const { superAdminRole, adminRole, userRole } = await prisma.$transaction(
+    tx => initialRoles(tx),
+    { isolationLevel: 'Serializable' },
   );
-
-  for (const permission of adminPermissions) {
-    await prisma.rolePermission.upsert({
-      where: {
-        roleId_permissionId: {
-          roleId: adminRole!.id,
-          permissionId: permission.id,
-        },
-      },
-      update: {},
-      create: {
-        roleId: adminRole!.id,
-        permissionId: permission.id,
-      },
-    });
-  }
-
-  console.log('✅ ADMIN 权限绑定完成');
-
-  // USER 只有查看权限
-  const userPermissions = allPermissions.filter((p) =>
-    p.code.includes('view'),
-  );
-
-  for (const permission of userPermissions) {
-    await prisma.rolePermission.upsert({
-      where: {
-        roleId_permissionId: {
-          roleId: userRole!.id,
-          permissionId: permission.id,
-        },
-      },
-      update: {},
-      create: {
-        roleId: userRole!.id,
-        permissionId: permission.id,
-      },
-    });
-  }
-
-  console.log('✅ USER 权限绑定完成');
 
   /**
    * 4. 创建默认用户
@@ -377,84 +247,8 @@ async function main() {
   }
 
   /**
-   * 7. 权限治理：权限码 + 角色绑定 + 示例数据
+   * 7. 权限治理：示例数据
    */
-  const governancePermissions = [
-    { code: PERMISSIONS.CHANGE_VIEW, name: '查看变更请求', description: '查看角色变更审批请求' },
-    { code: PERMISSIONS.CHANGE_SUBMIT, name: '发起变更请求', description: '发起角色变更审批' },
-    { code: PERMISSIONS.CHANGE_APPROVE, name: '审批变更请求', description: '通过或驳回角色变更（特权）' },
-    { code: PERMISSIONS.TEMP_VIEW, name: '查看临时授权', description: '查看临时授权列表' },
-    { code: PERMISSIONS.TEMP_GRANT, name: '授予临时权限', description: '把普通用户临时提升为管理员' },
-    { code: PERMISSIONS.TEMP_REVOKE, name: '回收临时授权', description: '立即回收临时授权（特权）' },
-  ];
-  for (const p of governancePermissions) {
-    await prisma.permission.upsert({ where: { code: p.code }, update: {}, create: p });
-  }
-
-  // 绑定：SUPER_ADMIN 拥有全部；ADMIN 仅查看/发起/授予（不含审批与强制回收）
-  const adminGovernanceCodes: string[] = [
-    PERMISSIONS.CHANGE_VIEW,
-    PERMISSIONS.CHANGE_SUBMIT,
-    PERMISSIONS.TEMP_VIEW,
-    PERMISSIONS.TEMP_GRANT,
-  ];
-  const govPermRows = await prisma.permission.findMany({
-    where: { code: { in: governancePermissions.map((p) => p.code) } },
-  });
-  for (const perm of govPermRows) {
-    await prisma.rolePermission.upsert({
-      where: { roleId_permissionId: { roleId: superAdminRole!.id, permissionId: perm.id } },
-      update: {},
-      create: { roleId: superAdminRole!.id, permissionId: perm.id },
-    });
-    if (adminGovernanceCodes.includes(perm.code)) {
-      await prisma.rolePermission.upsert({
-        where: { roleId_permissionId: { roleId: adminRole!.id, permissionId: perm.id } },
-        update: {},
-        create: { roleId: adminRole!.id, permissionId: perm.id },
-      });
-    }
-  }
-  console.log('✅ 治理权限绑定完成');
-
-  // 培训考试是个人演示模块，权限码写入同一张权限表，运行时仍以 ROLE_PERMISSION_MAP 为准。
-  const examPermissions = [
-    { code: PERMISSIONS.EXAM_TAKE, name: '参加考试', description: '学员作答已发布的演示试卷' },
-    { code: PERMISSIONS.EXAM_AUTHOR, name: '维护试卷', description: '出题人提交或撤回试卷发布' },
-    { code: PERMISSIONS.EXAM_REVIEW, name: '审批试卷', description: '审核人通过或驳回试卷发布' },
-    { code: PERMISSIONS.EXAM_STATS, name: '考试看板', description: '查看演示成绩看板' },
-  ];
-  for (const p of examPermissions) {
-    await prisma.permission.upsert({ where: { code: p.code }, update: {}, create: p });
-  }
-  const examRows = await prisma.permission.findMany({
-    where: { code: { in: examPermissions.map((p) => p.code) } },
-  });
-  const userExamCodes = [PERMISSIONS.EXAM_TAKE];
-  const adminExamCodes = [PERMISSIONS.EXAM_AUTHOR, PERMISSIONS.EXAM_STATS];
-  for (const perm of examRows) {
-    await prisma.rolePermission.upsert({
-      where: { roleId_permissionId: { roleId: superAdminRole!.id, permissionId: perm.id } },
-      update: {},
-      create: { roleId: superAdminRole!.id, permissionId: perm.id },
-    });
-    if (adminExamCodes.includes(perm.code as typeof adminExamCodes[number])) {
-      await prisma.rolePermission.upsert({
-        where: { roleId_permissionId: { roleId: adminRole!.id, permissionId: perm.id } },
-        update: {},
-        create: { roleId: adminRole!.id, permissionId: perm.id },
-      });
-    }
-    if (userExamCodes.includes(perm.code as typeof userExamCodes[number])) {
-      await prisma.rolePermission.upsert({
-        where: { roleId_permissionId: { roleId: userRole!.id, permissionId: perm.id } },
-        update: {},
-        create: { roleId: userRole!.id, permissionId: perm.id },
-      });
-    }
-  }
-  console.log('✅ 培训考试演示权限绑定完成');
-
   // 示例变更请求（仅当为空时）
   const changeRequestCount = await prisma.changeRequest.count();
   if (changeRequestCount === 0) {
@@ -548,34 +342,6 @@ async function main() {
 
   await seedExamRows(prisma);
   console.log('✅ 培训考试演示试卷与作答记录已写入数据库（已有审批状态不会被覆盖）');
-
-  const goodsPermissions = [
-    { code: PERMISSIONS.GOODS_SUBMIT, name: '货品录入', description: '录入货品并提交审核、配置上架' },
-    { code: PERMISSIONS.GOODS_REVIEW, name: '货品审核', description: '通过或驳回货品' },
-    { code: PERMISSIONS.OPS_VIEW, name: '运营看板', description: '查看演示运营指标' },
-  ];
-  for (const item of goodsPermissions) {
-    await prisma.permission.upsert({ where: { code: item.code }, update: {}, create: item });
-  }
-  const goodsRows = await prisma.permission.findMany({
-    where: { code: { in: goodsPermissions.map((item) => item.code) } },
-  });
-  const adminGoodsCodes: string[] = [PERMISSIONS.GOODS_SUBMIT, PERMISSIONS.OPS_VIEW];
-  for (const perm of goodsRows) {
-    await prisma.rolePermission.upsert({
-      where: { roleId_permissionId: { roleId: superAdminRole!.id, permissionId: perm.id } },
-      update: {},
-      create: { roleId: superAdminRole!.id, permissionId: perm.id },
-    });
-    if (adminGoodsCodes.includes(perm.code)) {
-      await prisma.rolePermission.upsert({
-        where: { roleId_permissionId: { roleId: adminRole!.id, permissionId: perm.id } },
-        update: {},
-        create: { roleId: adminRole!.id, permissionId: perm.id },
-      });
-    }
-  }
-  console.log('✅ 货品与运营看板权限绑定完成');
 
   console.log('🎉 RBAC 初始化完成！');
   console.log('');

@@ -1,5 +1,7 @@
+import type { Prisma } from '@prisma/client';
 import { getAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { accessRoleSelect, configuredPermissions, type StoredRole } from '@/lib/permission-map';
 import { resolveRoleFromNames } from '@/lib/user-role';
 import { isConditionSatisfiedNow } from '@/lib/governance';
 
@@ -48,20 +50,28 @@ export function effectiveRoleNames(
 }
 
 /**
- * 读取该用户的 ACTIVE 临时授权，并返回此刻仍然有效的角色名。
+ * 只使用生效中的角色。内置角色沿用原有优先级，自定义角色按实际授权补充。
  * 查询失败时拒绝本次鉴权，不把无法核实的临时角色当作常驻角色；
  * 查询成功时过期授权立即失效，不依赖 cron 先删掉 UserRole。
  */
-export async function applyActiveTempGrants(
+export async function resolveUserAccess(
   userId: number,
-  roleNames: string[],
-): Promise<string[]> {
+  assignments: { role: StoredRole }[],
+  db: Pick<Prisma.TransactionClient, 'tempGrant'> = prisma,
+) {
   try {
-    const grants = await prisma.tempGrant.findMany({
+    const grants = await db.tempGrant.findMany({
       where: { userId, status: 'ACTIVE' },
       select: { grantedRole: true, condition: true, expiresAt: true },
     });
-    return effectiveRoleNames(roleNames, grants);
+    const roles = assignments.map(({ role }) => role);
+    const active = effectiveRoleNames(roles.map(r => r.name), grants);
+    const role = resolveRoleFromNames(active.filter(name => ['SUPER_ADMIN', 'ADMIN', 'USER'].includes(name)));
+    const selected = roles.filter(r => active.includes(r.name) &&
+      (r.name === role || !['SUPER_ADMIN', 'ADMIN', 'USER'].includes(r.name.toUpperCase())));
+    const permissions = Array.from(new Set(selected.flatMap(configuredPermissions)));
+    const temporaryAdmin = role === 'ADMIN' && grants.some(g => g.grantedRole.toUpperCase() === 'ADMIN');
+    return { role, permissions, temporaryAdmin };
   } catch (error) {
     console.error('临时授权有效性评估失败:', error);
     throw new Error('临时授权校验失败，请稍后重试');
@@ -75,47 +85,43 @@ export async function getCurrentAdminUser() {
     return null;
   }
 
-  const user = await prisma.user.findUnique({
-    where: {
-      id: session.userId,
-    },
-    select: {
-      id: true,
-      username: true,
-      nickname: true,
-      email: true,
-      avatar: true,
-      status: true,
-      authVersion: true,
-      createdAt: true,
-      updatedAt: true,
-      userRoles: {
-        select: {
-          role: {
-            select: { name: true },
+  // 回收操作同时结束授权并删除角色。两次读取共用快照，避免把回收中的临时角色当成常驻角色。
+  return prisma.$transaction(async tx => {
+    const user = await tx.user.findUnique({
+      where: {
+        id: session.userId,
+      },
+      select: {
+        id: true,
+        username: true,
+        nickname: true,
+        email: true,
+        avatar: true,
+        status: true,
+        authVersion: true,
+        createdAt: true,
+        updatedAt: true,
+        userRoles: {
+          select: {
+            role: {
+              select: accessRoleSelect,
+            },
           },
         },
       },
-    },
-  });
+    });
 
-  if (!user || user.status !== 1) {
-    return null;
-  }
+    if (!user || user.status !== 1) {
+      return null;
+    }
 
-  const storedRoleNames = user.userRoles.map((ur: { role: { name: string } }) => ur.role.name);
-  // 临时授权（含「仅工作时间」）在鉴权边界生效：过期或条件不满足则不计该角色。
-  // 产品约定临时授权只把 USER 提升为 ADMIN，不会和常驻 ADMIN 叠在同一人身上。
-  const roleNames = await applyActiveTempGrants(user.id, storedRoleNames);
+    const tokenAuthVersion = session.authVersion ?? 0;
 
-  const role = resolveRoleFromNames(roleNames);
-  const tokenAuthVersion = session.authVersion ?? 0;
+    if (tokenAuthVersion !== user.authVersion) {
+      return null;
+    }
 
-  if (tokenAuthVersion !== user.authVersion) {
-    return null;
-  }
-
-  const { userRoles, ...rest } = user;
-  void userRoles;
-  return { ...rest, role };
+    const { userRoles, ...rest } = user;
+    return { ...rest, ...await resolveUserAccess(user.id, userRoles, tx) };
+  }, { isolationLevel: 'RepeatableRead' });
 }
