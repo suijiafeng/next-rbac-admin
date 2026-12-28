@@ -138,6 +138,9 @@ export default function ApprovalsContent() {
   const [submitError, setSubmitError] = useState('');
   const [users, setUsers] = useState<UserOption[]>([]);
   const [query, setQuery] = useState('');
+  const [userPage, setUserPage] = useState(1);
+  const [moreUsers, setMoreUsers] = useState(false);
+  const [userRevision, setUserRevision] = useState(0);
   const [selectedUser, setSelectedUser] = useState<UserOption>();
   const [userError, setUserError] = useState('');
   const [searching, setSearching] = useState(false);
@@ -184,18 +187,28 @@ export default function ApprovalsContent() {
     const { signal } = controller;
     setSearching(true);
     setUserError('');
-    setUsers([]);
+    if (userPage === 1) {
+      setUsers([]);
+      setMoreUsers(false);
+    }
     const timer = setTimeout(() => {
       request<PageResponse<UserOption>>('/api/users', {
-        params: { username: query.trim(), pageSize: 100 }, signal,
+        params: { username: query.trim(), page: userPage, pageSize: 100 }, signal,
       }).then(({ data }) => {
-        if (!signal.aborted) setUsers(data.list.filter((u) => u.role !== 'SUPER_ADMIN'));
+        if (signal.aborted) return;
+        const eligible = data.list.filter((u) => u.role !== 'SUPER_ADMIN');
+        setUsers(current => {
+          if (userPage === 1) return eligible;
+          const seen = new Set(current.map(u => u.id));
+          return [...current, ...eligible.filter(u => !seen.has(u.id))];
+        });
+        setMoreUsers(data.page * data.pageSize < data.total);
       }).catch((e) => {
         if (!signal.aborted) setUserError(e instanceof Error ? e.message : '无法读取用户列表');
       }).finally(() => { if (!signal.aborted) setSearching(false); });
-    }, query ? 200 : 0);
+    }, query && userPage === 1 ? 200 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [open, query]);
+  }, [open, query, userPage, userRevision]);
 
   const refresh = () => setRevision((value) => value + 1);
 
@@ -321,6 +334,7 @@ export default function ApprovalsContent() {
           setSelectedUser(undefined);
           setSubmitError('');
           setQuery('');
+          setUserPage(1);
           setUsers([]);
           setOpen(true);
         }}>
@@ -393,7 +407,8 @@ export default function ApprovalsContent() {
         destroyOnHidden
       >
         <Form form={form} layout="vertical" autoComplete="off" onFinish={submit} disabled={submitting}>
-          {userError && <Alert type="error" message={userError} />}
+          {userError && <Alert type="error" message={userError}
+            action={<Button onClick={() => setUserRevision(n => n + 1)}>重新读取用户</Button>} />}
           <Form.Item
             label="目标用户"
             name="targetUserId"
@@ -407,9 +422,22 @@ export default function ApprovalsContent() {
               showSearch
               placeholder="输入用户名搜索"
               filterOption={false}
-              onSearch={setQuery}
+              onSearch={value => {
+                setSelectedUser(undefined);
+                form.setFieldValue('targetUserId', undefined);
+                form.setFieldValue('toRole', undefined);
+                setQuery(value);
+                setUserPage(1);
+              }}
               loading={searching}
-              notFoundContent={searching ? '正在查找用户' : '没有匹配的用户'}
+              popupRender={menu => (
+                <>
+                  {menu}
+                  {moreUsers && !userError && <Button block type="text" loading={searching}
+                    onMouseDown={e => e.preventDefault()} onClick={() => setUserPage(n => n + 1)}>加载更多用户</Button>}
+                </>
+              )}
+              notFoundContent={searching ? '正在查找用户' : userError ? '无法读取用户' : moreUsers ? '本页无可变更的用户' : '没有匹配的用户'}
               options={users.map((u) => ({
                 value: u.id,
                 label: `${u.username}（当前：${roleLabel(u.role)}）`,

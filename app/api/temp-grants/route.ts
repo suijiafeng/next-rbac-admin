@@ -72,9 +72,10 @@ export async function POST(request: Request) {
     const grant = await prisma.$transaction(async (tx) => {
       const target = await tx.user.findUnique({
         where: { id: targetUserId },
-        select: { id: true, username: true, userRoles: { select: { role: { select: { name: true } } } } },
+        select: { id: true, username: true, status: true, userRoles: { select: { role: { select: { name: true } } } } },
       });
       if (!target) throw new TempGrantError('目标用户不存在', 404);
+      if (target.status !== 1) throw new TempGrantError('目标账号已停用，请重新选择用户', 409);
       const fromRole = resolveRoleFromNames(target.userRoles.map((ur) => ur.role.name));
       if (fromRole !== 'USER') throw new TempGrantError('临时授权仅用于把「普通用户」临时提升为管理员', 400);
       const adminRole = await tx.role.findUnique({ where: { name: 'ADMIN' } });

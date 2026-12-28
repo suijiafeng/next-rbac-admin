@@ -53,6 +53,7 @@ interface UserOption {
   id: number;
   username: string;
   role: string;
+  status: number;
 }
 
 const STATUS_TAG: Record<string, { color: string; text: string }> = {
@@ -137,10 +138,10 @@ export default function TempGrantsContent() {
     if (userPage === 1) setUsers([]);
     const timer = setTimeout(() => {
       request<PageResponse<UserOption>>('/api/users', {
-        params: { username: query.trim(), page: userPage, pageSize: 50 }, signal,
+        params: { username: query.trim(), status: 1, page: userPage, pageSize: 50 }, signal,
       }).then(({ data }) => {
         if (signal.aborted) return;
-        const eligible = data.list.filter(user => user.role === 'USER');
+        const eligible = data.list.filter(user => user.status === 1 && user.role === 'USER');
         setUsers(current => userPage === 1 ? eligible : [...current, ...eligible]);
         setMoreUsers(data.page * data.pageSize < data.total);
       }).catch(error => {

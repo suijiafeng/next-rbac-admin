@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.require.mockResolvedValue({ user: { id: 1, username: 'super', role: 'SUPER_ADMIN' } });
   mocks.transaction.mockImplementation(async (work) => work(tx));
-  mocks.target.mockResolvedValue({ id: 7, username: 'reader', userRoles: [{ role: { name: 'USER' } }] });
+  mocks.target.mockResolvedValue({ id: 7, username: 'reader', status: 1, userRoles: [{ role: { name: 'USER' } }] });
   mocks.role.mockResolvedValue({ id: 2, name: 'ADMIN' });
   mocks.grant.mockResolvedValue({ id: 1, username: 'reader' });
 });
@@ -50,6 +50,16 @@ describe('临时授权事务边界', () => {
     mocks.require.mockResolvedValue({ user });
     expect((await send(body)).status).toBe(403);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+  it('目标账号在选中后停用时拒绝授权，不新增任何角色、授权或成功审计', async () => {
+    mocks.target.mockResolvedValueOnce({ id: 7, username: 'reader', status: 0, userRoles: [{ role: { name: 'USER' } }] });
+    const response = await send(body);
+    expect(response.status).toBe(409);
+    expect((await response.json()).message).toContain('停用');
+    expect(mocks.target).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ status: true }) }));
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.grant).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
   it('常驻管理员仍可授予临时权限', async () => {
     mocks.require.mockResolvedValue({ user: { id: 1, username: 'admin', role: 'ADMIN', temporaryAdmin: false } });
@@ -87,7 +97,7 @@ describe('临时授权事务边界', () => {
   it('不存在/已是管理员的目标不写入', async () => {
     mocks.target.mockResolvedValueOnce(null);
     expect((await send(body)).status).toBe(404);
-    mocks.target.mockResolvedValueOnce({ id: 7, username: 'reader', userRoles: [{ role: { name: 'ADMIN' } }] });
+    mocks.target.mockResolvedValueOnce({ id: 7, username: 'reader', status: 1, userRoles: [{ role: { name: 'ADMIN' } }] });
     expect((await send(body)).status).toBe(400);
     expect(mocks.upsert).not.toHaveBeenCalled();
   });
