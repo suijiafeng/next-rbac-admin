@@ -261,7 +261,11 @@ describe('getCurrentAdminUser', () => {
     mockGetAdminSession.mockResolvedValue({ userId: 1, authVersion: 1 });
     mockFindUnique.mockResolvedValue({
       ...BASE_USER,
-      userRoles: [{ role: { name: 'USER', rolePermissions: [{ permission: { code: 'user:view' } }, { permission: { code: 'exam:take' } }] } }, { role: { name: 'ADMIN', rolePermissions: [{ permission: { code: 'user:create' } }] } }],
+      userRoles: [
+        { role: { name: 'USER', rolePermissions: [] } },
+        { role: { name: 'operator', rolePermissions: [{ permission: { code: 'ops:view' } }] } },
+        { role: { name: 'ADMIN', rolePermissions: [{ permission: { code: 'user:create' } }, { permission: { code: 'temp:grant' } }] } },
+      ],
     });
     mockFindManyGrants.mockResolvedValue([
       {
@@ -283,6 +287,16 @@ describe('getCurrentAdminUser', () => {
     });
     expect((await getCurrentAdminUser())?.permissions).toEqual(['user:create']);
     expect((await getCurrentAdminUser())?.permissions).toEqual([]);
+  });
+
+  it('普通账号降级后忽略旧自定义权限，纯自定义账号保留合法业务权限，两者都不能授予管理员', async () => {
+    const custom = { role: { name: 'operator', rolePermissions: ['ops:view', 'temp:grant'].map(code => ({ permission: { code } })) } };
+    const user = { role: { name: 'USER', rolePermissions: ['user:view', 'temp:grant'].map(code => ({ permission: { code } })) } };
+    mockGetAdminSession.mockResolvedValue({ userId: 1, authVersion: 1 });
+    mockFindUnique.mockResolvedValueOnce({ ...BASE_USER, userRoles: [user, custom] })
+      .mockResolvedValueOnce({ ...BASE_USER, userRoles: [custom] });
+    expect((await getCurrentAdminUser())?.permissions).toEqual(['user:view']);
+    expect((await getCurrentAdminUser())?.permissions).toEqual(['ops:view']);
   });
 
   it('旧库的角色编辑、审批权限不能开放给管理员，自定义业务授权可用', async () => {

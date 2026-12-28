@@ -92,24 +92,6 @@ export async function POST(request: Request) {
     const sessionDurationDays = Number(sessionDurationSetting?.value) || 7;
     const sessionMaxAge = sessionDurationDays * 24 * 60 * 60;
 
-    // 登录成功，重置失败计数
-    await resetAttempts(username);
-
-    // 记录登录审计日志（异步，不阻塞响应）
-    const ip =
-      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-      request.headers.get('x-real-ip') ||
-      'unknown';
-    writeAuditLog({
-      actorId: adminUser.id,
-      actorUsername: adminUser.username,
-      action: 'user.login',
-      targetType: 'user',
-      targetId: adminUser.id,
-      targetLabel: adminUser.username,
-      detail: { ip },
-    });
-
     const response = NextResponse.json({
       code: 0,
       data: {
@@ -132,6 +114,23 @@ export async function POST(request: Request) {
       },
       sessionMaxAge,
     );
+
+    const ip =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    await prisma.$transaction(async tx => {
+      await resetAttempts(username, tx);
+      await writeAuditLog({
+        actorId: adminUser.id,
+        actorUsername: adminUser.username,
+        action: 'user.login',
+        targetType: 'user',
+        targetId: adminUser.id,
+        targetLabel: adminUser.username,
+        detail: { ip },
+      }, tx);
+    });
 
     response.cookies.set(
       ADMIN_SESSION_COOKIE,

@@ -19,7 +19,9 @@ const {
 vi.mock('@/lib/permission', () => ({ requirePermission: mockRequirePermission }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({ user: { update: mockUpdate, delete: mockDelete } }),
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
+      user: { findUnique: mockFindUnique, findFirst: mockFindFirst, update: mockUpdate, delete: mockDelete },
+    }),
     user: {
       findUnique: mockFindUnique,
       findFirst: mockFindFirst,
@@ -138,6 +140,13 @@ describe('PUT /api/users/[id]', () => {
     expect(res.status).toBe(200);
     expect(mockWriteAuditLog).toHaveBeenCalledOnce();
     expect(mockWriteAuditLog.mock.calls[0][0].action).toBe('user.suspend');
+  });
+
+  it('并发更新冲突时不写过期状态的审计', async () => {
+    mockUpdate.mockRejectedValueOnce({ code: 'P2034' });
+    const res = await PUT(makeRequest('PUT', { ...BODY, status: 0 }), ctx('2'));
+    expect(res.status).toBe(409);
+    expect(mockWriteAuditLog).not.toHaveBeenCalled();
   });
 
   it('修改资料时只记录变化的字段名，审计与修改共用事务', async () => {

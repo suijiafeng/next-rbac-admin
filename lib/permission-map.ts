@@ -34,7 +34,9 @@ export function canAssignPermission(name: string, code: string): code is Permiss
   if (!known.has(code)) return false;
   if (name === 'SUPER_ADMIN') return true;
   if (reserved.has(code)) return false;
-  if (code === PERMISSIONS.ROLE_VIEW || code === PERMISSIONS.EXAM_AUTHOR) return name === 'ADMIN';
+  if (code === PERMISSIONS.ROLE_VIEW || code === PERMISSIONS.EXAM_AUTHOR || code === PERMISSIONS.TEMP_GRANT) {
+    return name === 'ADMIN';
+  }
   if (code === PERMISSIONS.EXAM_TAKE) return name !== 'ADMIN';
   return true;
 }

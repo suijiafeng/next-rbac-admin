@@ -43,6 +43,10 @@ export async function POST(request: Request) {
     const { targetUserId, grantedRole, hours, reason, businessHoursOnly } = body as Record<string, unknown>;
     if (typeof targetUserId !== 'number' || !Number.isSafeInteger(targetUserId) || targetUserId <= 0
       || grantedRole !== 'ADMIN') return apiError('参数不合法：当前仅支持临时授予「管理员」', 400);
+    if (targetUserId === actor.id) return apiError('不能给自己授予临时权限', 403);
+    if (actor.role !== 'SUPER_ADMIN' && (actor.role !== 'ADMIN' || actor.temporaryAdmin !== false)) {
+      return apiError('只有常驻管理员可以授予临时权限', 403);
+    }
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > 72) {
       return apiError('时长需在 1~72 小时之间', 400);
     }

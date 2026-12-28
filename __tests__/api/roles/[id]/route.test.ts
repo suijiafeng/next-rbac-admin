@@ -23,8 +23,15 @@ const MOCK_ROLE = {
   name: 'CUSTOM',
   description: '自定义',
   createdAt: new Date(),
+  updatedAt: new Date(),
   rolePermissions: [],
   _count: { userRoles: 0 },
+};
+
+const tx = {
+  role: { findUnique: mockFindUnique, findUniqueOrThrow: mockFindUnique, updateMany: mockUpdate, deleteMany: mockDelete },
+  rolePermission: { deleteMany: vi.fn() },
+  auditLog: { create: vi.fn() },
 };
 
 function makeParams(id: string) {
@@ -41,6 +48,9 @@ function makePutRequest(body: unknown) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mockTransaction.mockImplementation(work => work(tx));
+  mockUpdate.mockResolvedValue({ count: 1 });
+  mockDelete.mockResolvedValue({ count: 1 });
 });
 
 describe('PUT /api/roles/[id]', () => {
@@ -49,12 +59,12 @@ describe('PUT /api/roles/[id]', () => {
     mockFindUnique
       .mockResolvedValueOnce(MOCK_ROLE)
       .mockResolvedValueOnce({ ...MOCK_ROLE, description: '新描述' });
-    mockTransaction.mockResolvedValue(undefined);
 
     const res = await PUT(makePutRequest({ description: '新描述' }), { params: makeParams('2') });
     const body = await res.json();
     expect(body.code).toBe(0);
     expect(body.message).toBe('更新成功');
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'role.update' }) });
   });
 
   it('ID 非法时返回 400', async () => {
@@ -73,15 +83,31 @@ describe('PUT /api/roles/[id]', () => {
   it('清空权限和审计共用事务，写审计失败时不能返回成功', async () => {
     mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValue(MOCK_ROLE);
-    const tx = {
-      role: { update: mockUpdate }, rolePermission: { deleteMany: vi.fn() },
-      auditLog: { create: vi.fn().mockRejectedValue(new Error('audit unavailable')) },
-    };
-    mockTransaction.mockImplementation(work => work(tx));
-    const res = await PUT(makePutRequest({ permissionIds: [] }), { params: makeParams('2') });
+    tx.auditLog.create.mockRejectedValueOnce(new Error('audit unavailable'));
+    const res = await PUT(makePutRequest({ permissionIds: [], updatedAt: MOCK_ROLE.updatedAt }), { params: makeParams('2') });
     expect(res.status).toBe(500);
     expect(tx.rolePermission.deleteMany).toHaveBeenCalled();
     await expect(mockTransaction.mock.results[0].value).rejects.toThrow('audit unavailable');
+  });
+
+  it.each([undefined, '2000-01-01T00:00:00.000Z'])('缺少版本或版本过期时不覆盖权限 %s', async updatedAt => {
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
+    mockFindUnique.mockResolvedValue(MOCK_ROLE);
+    const res = await PUT(makePutRequest({ permissionIds: [], updatedAt }), { params: makeParams('2') });
+    expect(res.status).toBe(409);
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it('读取后若其他请求抢先提交，不清除权限或写入审计', async () => {
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
+    mockFindUnique.mockResolvedValue(MOCK_ROLE);
+    mockUpdate.mockResolvedValueOnce({ count: 0 });
+    const res = await PUT(makePutRequest({ permissionIds: [], updatedAt: MOCK_ROLE.updatedAt }), { params: makeParams('2') });
+    expect(res.status).toBe(409);
+    expect(mockUpdate.mock.calls[0][0].where).toEqual({ id: 2, updatedAt: MOCK_ROLE.updatedAt });
+    expect(mockUpdate.mock.calls[0][0].data.updatedAt.getTime()).toBeGreaterThan(MOCK_ROLE.updatedAt.getTime());
+    expect(tx.rolePermission.deleteMany).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 
   it('修改 SUPER_ADMIN 权限时返回 403', async () => {
@@ -102,12 +128,12 @@ describe('DELETE /api/roles/[id]', () => {
   it('成功删除角色', async () => {
     mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
     mockFindUnique.mockResolvedValue({ ...MOCK_ROLE, _count: { userRoles: 0 } });
-    mockDelete.mockResolvedValue(undefined);
 
     const res = await DELETE(new Request('http://localhost'), { params: makeParams('2') });
     const body = await res.json();
     expect(body.code).toBe(0);
     expect(body.message).toBe('删除成功');
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'role.delete', targetId: '2' }) });
   });
 
   it('ID 非法时返回 400', async () => {
@@ -123,11 +149,12 @@ describe('DELETE /api/roles/[id]', () => {
     expect(res.status).toBe(404);
   });
 
-  it('SUPER_ADMIN 角色不能删除', async () => {
+  it.each(['SUPER_ADMIN', 'ADMIN', 'USER'])('内置角色 %s 即使没有成员也不能删除', async name => {
     mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
-    mockFindUnique.mockResolvedValue({ ...MOCK_ROLE, name: 'SUPER_ADMIN', _count: { userRoles: 1 } });
+    mockFindUnique.mockResolvedValue({ ...MOCK_ROLE, name });
     const res = await DELETE(new Request('http://localhost'), { params: makeParams('1') });
     expect(res.status).toBe(403);
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 
   it('角色下有用户时不能删除', async () => {

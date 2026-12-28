@@ -81,9 +81,7 @@ export async function PATCH(
         where: {
           userId: id,
           role: {
-            name: {
-              in: ['ADMIN', 'USER'],
-            },
+            name: role === 'USER' ? { not: 'SUPER_ADMIN' } : { in: ['ADMIN', 'USER'] },
           },
         },
       }),

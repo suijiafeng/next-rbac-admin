@@ -11,8 +11,6 @@ import {
   Modal,
   Popconfirm,
   Row,
-  Space,
-  Tag,
   Tooltip,
   Typography,
   message,
@@ -20,11 +18,7 @@ import {
 import {
   DeleteOutlined,
   EditOutlined,
-  InfoCircleOutlined,
-  KeyOutlined,
   PlusOutlined,
-  SafetyCertificateOutlined,
-  TeamOutlined,
 } from '@ant-design/icons';
 import { request } from '@/lib/request';
 import type { ApiResponse } from '@/types/request';
@@ -44,6 +38,7 @@ interface PermissionItem {
 interface RoleItem {
   id: number;
   name: string;
+  updatedAt: string;
   description: string | null;
   userCount: number;
   permissions: PermissionItem[];
@@ -53,6 +48,8 @@ interface RoleCardProps {
   role: RoleItem;
   selected: boolean;
   deleting?: boolean;
+  dirty: boolean;
+  disabled: boolean;
   onSelect: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -64,17 +61,11 @@ type RoleModalValues = {
 };
 
 const moduleLabels: Record<string, string> = {
-  user: '用户管理',
-  role: '角色管理',
+  user: '用户管理', role: '角色管理', settings: '系统设置', change: '角色审批',
+  temp: '临时授权', exam: '培训考试', goods: '货品管理', ops: '运营看板',
 };
 
 const systemRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'USER']);
-
-const roleTagColorMap: Record<string, string> = {
-  SUPER_ADMIN: 'red',
-  ADMIN: 'blue',
-  USER: 'default',
-};
 
 const groupPermissionsByModule = (permissionList: PermissionItem[]) => {
   return permissionList.reduce<Record<string, PermissionItem[]>>((permissionGroupMap, permissionItem) => {
@@ -93,78 +84,48 @@ const RoleCard = ({
   role,
   selected,
   deleting = false,
+  dirty,
+  disabled,
   onSelect,
   onEdit,
   onDelete,
 }: RoleCardProps) => {
-  const normalizedRoleName = role.name.toUpperCase();
-  const isSystemRole = systemRoles.has(normalizedRoleName);
-  const roleTagColor = roleTagColorMap[normalizedRoleName] ?? 'geekblue';
-
+  const system = systemRoles.has(role.name.toUpperCase());
   return (
-    <div
-      onClick={onSelect}
-      className={`${styles.roleCard} ${selected ? styles.roleCardSelected : ''}`}
-    >
-      <div className={styles.roleCardHeader}>
-        <div className={styles.roleMeta}>
-          <Space size={8} className={styles.roleTitleRow}>
-            <Text strong className="text-sm">
-              {role.name}
-            </Text>
-            <Tag color={roleTagColor} className={styles.roleTag}>
-              {isSystemRole ? '系统角色' : '自定义'}
-            </Tag>
-          </Space>
-          <Text type="secondary" className={styles.mutedText}>
-            {role.description || '暂无描述'}
-          </Text>
-          <div className={styles.roleStats}>
-            <Space size={12}>
-              <Space size={4}>
-                <KeyOutlined className="text-xs" style={{ color: 'var(--text-tertiary)' }} />
-                <Text type="secondary" className={styles.mutedText}>
-                  {role.permissions.length} 个权限
-                </Text>
-              </Space>
-              <Space size={4}>
-                <TeamOutlined className="text-xs" style={{ color: 'var(--text-tertiary)' }} />
-                <Tooltip title="按角色成员关系统计。同一用户可以同时拥有多个角色，所以各角色人数相加可以大于用户总数。">
-                  <Text type="secondary" className={styles.mutedText}>
-                    {role.userCount} 名成员
-                  </Text>
-                </Tooltip>
-              </Space>
-            </Space>
-          </div>
-        </div>
-
-        <Space size={4} onClick={(event) => event.stopPropagation()}>
-          <Tooltip title="编辑描述">
-            <Button
-              type="text"
-              size="small"
-              icon={<EditOutlined />}
-              onClick={onEdit}
-              className={styles.iconButton}
-            />
-          </Tooltip>
-          {!isSystemRole && (
-            <Tooltip title="删除角色">
-              <Popconfirm
-                title="确认删除该角色？"
-                description={role.userCount > 0 ? `该角色下有 ${role.userCount} 名成员，无法删除` : '删除后不可恢复'}
-                onConfirm={onDelete}
-                okText="删除"
-                okButtonProps={{ danger: true, disabled: role.userCount > 0, loading: deleting }}
-                cancelText="取消"
-              >
-                <Button type="text" size="small" danger icon={<DeleteOutlined />} loading={deleting} />
-              </Popconfirm>
-            </Tooltip>
-          )}
-        </Space>
-      </div>
+    <div className={`${styles.roleCard} ${selected ? styles.roleCardSelected : ''}`}>
+      <button
+        type="button"
+        className={styles.roleSelect}
+        aria-pressed={selected}
+        disabled={disabled}
+        onClick={onSelect}
+      >
+        <span className={styles.roleName}>{role.name}</span>
+        {role.description && <span>{role.description}</span>}
+        <span className={styles.mutedText}>
+          {system ? '系统角色' : '自定义'} · {role.permissions.length} 项权限 · {role.userCount} 名成员
+          {dirty && <span className={styles.pending}> · 未保存</span>}
+        </span>
+      </button>
+      <Tooltip title="编辑描述">
+        <Button
+          type="text" aria-label={`编辑 ${role.name} 的描述`} icon={<EditOutlined />}
+          onClick={onEdit} disabled={disabled} className={styles.iconButton}
+        />
+      </Tooltip>
+      {!system && (
+        <Popconfirm
+          title={`删除角色 ${role.name}？`}
+          description={role.userCount ? `请先移出该角色的 ${role.userCount} 名成员` : '删除后无法恢复'}
+          onConfirm={onDelete} okText="删除角色" cancelText="取消"
+          okButtonProps={{ danger: true, disabled: role.userCount > 0, loading: deleting }}
+        >
+          <Button
+            type="text" aria-label={`删除角色 ${role.name}`} icon={<DeleteOutlined />}
+            disabled={disabled} loading={deleting} className={styles.iconButton}
+          />
+        </Popconfirm>
+      )}
     </div>
   );
 };
@@ -174,8 +135,10 @@ const PermissionsContent = () => {
   const [membershipSummary, setMembershipSummary] = useState<RoleCountSummary | null>(null);
   const [permissionList, setPermissionList] = useState<PermissionItem[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
-  const [checkedPermissionIds, setCheckedPermissionIds] = useState<Set<number>>(new Set());
-  const [hasPendingChanges, setHasPendingChanges] = useState(false);
+  // 只保存用户主动改动的项。重新载入时，其他人的授权调整随最新版本展示。
+  const [drafts, setDrafts] = useState<Record<number, Record<number, boolean>>>({});
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState<{ id: number; message: string }>();
   const [savingConfig, setSavingConfig] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
   const [roleModalOpen, setRoleModalOpen] = useState(false);
@@ -197,122 +160,91 @@ const PermissionsContent = () => {
 
   const loadData = useCallback(async () => {
     setLoadingData(true);
-
+    setLoadError('');
     try {
       const [rolesResponse, permissionsResponse] = await Promise.all([
         request<RoleItem[]>('/api/roles'),
         request<PermissionItem[]>('/api/permissions'),
       ]);
-
-      setRoleList(rolesResponse.data ?? []);
+      setRoleList(rolesResponse.data);
       setMembershipSummary(
         (rolesResponse as ApiResponse<RoleItem[]> & { summary?: RoleCountSummary }).summary ?? null,
       );
-      setPermissionList(permissionsResponse.data ?? []);
-    } catch {
-      message.error('加载数据失败');
+      setPermissionList(permissionsResponse.data);
+      setDrafts(previous => {
+        const next: typeof previous = {};
+        for (const role of rolesResponse.data) {
+          const edits = previous[role.id];
+          if (!edits) continue;
+          const assigned = new Set(role.permissions.map(p => p.id));
+          for (const { id, code } of permissionsResponse.data) {
+            if (id in edits && edits[id] !== assigned.has(id) && canAssignPermission(role.name, code)) {
+              (next[role.id] ??= {})[id] = edits[id];
+            }
+          }
+        }
+        return next;
+      });
+      setSaveError(undefined);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : '无法读取角色权限');
     } finally {
       setLoadingData(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  useEffect(() => { loadData(); }, [loadData]);
 
   useEffect(() => {
-    if (!selectedRole && roleList.length > 0) {
-      setSelectedRoleId(roleList[0].id);
-    }
+    if (!selectedRole && roleList.length > 0) setSelectedRoleId(roleList[0].id);
   }, [roleList, selectedRole]);
 
-  useEffect(() => {
-    if (!selectedRole) {
-      return;
+  const busy = savingConfig || loadingData || deletingRoleId !== null;
+  const edits = selectedRole && drafts[selectedRole.id];
+  const assigned = new Set(selectedRole?.permissions.map(p => p.id));
+  const checked = (id: number) => isSelectedSuperAdminRole || (edits?.[id] ?? assigned.has(id));
+  const added = permissionList.filter(p => edits?.[p.id] === true);
+  const removed = permissionList.filter(p => edits?.[p.id] === false);
+
+  const setChecked = (items: PermissionItem[], value: boolean) => {
+    if (!selectedRole || busy || isSelectedSuperAdminRole) return;
+    const next = { ...edits };
+    for (const item of items) {
+      if (assigned.has(item.id) === value) delete next[item.id];
+      else next[item.id] = value;
     }
+    setDrafts(previous => ({ ...previous, [selectedRole.id]: next }));
+  };
 
-    setCheckedPermissionIds(new Set(selectedRole.permissions.map((permission) => permission.id)));
-    setHasPendingChanges(false);
-  }, [selectedRole]);
+  const handleCancel = () => {
+    if (!selectedRole) return;
+    setDrafts(previous => ({ ...previous, [selectedRole.id]: {} }));
+    setSaveError(undefined);
+  };
 
-  const togglePermission = useCallback((permissionId: number) => {
-    if (isSelectedSuperAdminRole) {
-      return;
-    }
-
-    setCheckedPermissionIds((previousPermissionIds) => {
-      const nextPermissionIds = new Set(previousPermissionIds);
-
-      if (nextPermissionIds.has(permissionId)) {
-        nextPermissionIds.delete(permissionId);
-      } else {
-        nextPermissionIds.add(permissionId);
-      }
-
-      return nextPermissionIds;
-    });
-
-    setHasPendingChanges(true);
-  }, [isSelectedSuperAdminRole]);
-
-  const toggleModulePermissions = useCallback((modulePermissionList: PermissionItem[]) => {
-    if (isSelectedSuperAdminRole) {
-      return;
-    }
-
-    const modulePermissionIds = modulePermissionList.map((permission) => permission.id);
-    const hasCheckedAllPermissions = modulePermissionIds.every((permissionId) => checkedPermissionIds.has(permissionId));
-
-    setCheckedPermissionIds((previousPermissionIds) => {
-      const nextPermissionIds = new Set(previousPermissionIds);
-
-      modulePermissionIds.forEach((permissionId) => {
-        if (hasCheckedAllPermissions) {
-          nextPermissionIds.delete(permissionId);
-        } else {
-          nextPermissionIds.add(permissionId);
-        }
-      });
-
-      return nextPermissionIds;
-    });
-
-    setHasPendingChanges(true);
-  }, [checkedPermissionIds, isSelectedSuperAdminRole]);
-
-  const handleSave = useCallback(async () => {
-    if (!selectedRoleId || isSelectedSuperAdminRole) {
-      return;
-    }
-
+  const handleSave = async () => {
+    if (!selectedRole || isSelectedSuperAdminRole || busy) return;
     setSavingConfig(true);
-
     try {
-      const roleResponse = await request<RoleItem>(`/api/roles/${selectedRoleId}`, {
+      const permissionIds = new Set(assigned);
+      added.forEach(p => permissionIds.add(p.id));
+      removed.forEach(p => permissionIds.delete(p.id));
+      const roleResponse = await request<RoleItem>(`/api/roles/${selectedRole.id}`, {
         method: 'PUT',
-        data: { permissionIds: Array.from(checkedPermissionIds) },
+        data: {
+          permissionIds: Array.from(permissionIds),
+          updatedAt: selectedRole.updatedAt,
+        },
       });
-
-      setRoleList((previousRoleList) =>
-        previousRoleList.map((role) => (role.id === selectedRoleId ? roleResponse.data : role)),
-      );
-      setHasPendingChanges(false);
-      message.success('权限配置已保存');
+      setRoleList(previous => previous.map(role => role.id === selectedRole.id ? roleResponse.data : role));
+      handleCancel();
+      message.success(`已保存 ${selectedRole.name} 的权限`);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败');
+      setSaveError({ id: selectedRole.id, message: error instanceof Error ? error.message : '保存失败' });
     } finally {
       setSavingConfig(false);
     }
-  }, [checkedPermissionIds, isSelectedSuperAdminRole, selectedRoleId]);
-
-  const handleCancel = useCallback(() => {
-    if (!selectedRole) {
-      return;
-    }
-
-    setCheckedPermissionIds(new Set(selectedRole.permissions.map((permission) => permission.id)));
-    setHasPendingChanges(false);
-  }, [selectedRole]);
+  };
 
   const openCreateModal = useCallback(() => {
     setRoleModalMode('create');
@@ -350,7 +282,7 @@ const PermissionsContent = () => {
       if (roleModalMode === 'edit' && editingRole) {
         const roleResponse = await request<RoleItem>(`/api/roles/${editingRole.id}`, {
           method: 'PUT',
-          data: { description: roleFormValues.description || null },
+          data: { description: roleFormValues.description || null, updatedAt: editingRole.updatedAt },
         });
 
         setRoleList((previousRoleList) =>
@@ -392,32 +324,33 @@ const PermissionsContent = () => {
   return (
     <Card
       variant="borderless"
-      title={
-        <Space size={6}>
-          <span>权限管理</span>
-          <Tooltip title="统一管理角色与权限分配，关键变更可与审批中心、临时授权协同使用。">
-            <InfoCircleOutlined style={{ color: 'var(--text-tertiary)' }} />
-          </Tooltip>
-        </Space>
-      }
+      className={styles.page}
+      title="权限管理"
       extra={
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+        <Button type="primary" icon={<PlusOutlined />} disabled={busy} onClick={openCreateModal}>
           新建角色
         </Button>
       }
     >
+      {loadError && (
+        <div role="alert" className={styles.feedback}>
+          {loadError}<Button onClick={loadData}>重新加载</Button>
+        </div>
+      )}
       <Row gutter={[16, 16]} className={styles.layoutRow}>
         <Col xs={24} xl={8} className={styles.stretchCol}>
           <Card
             variant="borderless"
             className={styles.fillCard}
-            style={{ height: '100%' }}
-            title={<Text strong>角色列表</Text>}
-            extra={<Text type="secondary" className={styles.mutedText}>{roleList.length} 个角色</Text>}
-            loading={loadingData}
+            title="角色列表"
+            extra={<Text type="secondary">{roleList.length} 个角色</Text>}
+            loading={loadingData && !roleList.length}
           >
             {membershipSummary && (
-              <div className={styles.membershipNote}>{formatMembershipNote(membershipSummary)}</div>
+              <details className={styles.membershipNote}>
+                <summary>共 {membershipSummary.totalUsers} 人，{membershipSummary.multiRoleUsers.length} 人兼任多个角色</summary>
+                {formatMembershipNote(membershipSummary)}
+              </details>
             )}
             {roleList.map((role) => (
               <RoleCard
@@ -425,16 +358,16 @@ const PermissionsContent = () => {
                 role={role}
                 selected={role.id === selectedRoleId}
                 deleting={deletingRoleId === role.id}
+                disabled={busy}
+                dirty={!!Object.keys(drafts[role.id] ?? {}).length}
                 onSelect={() => setSelectedRoleId(role.id)}
                 onEdit={() => openEditModal(role)}
                 onDelete={() => handleDelete(role)}
               />
             ))}
 
-            {!loadingData && roleList.length === 0 && (
-              <div className={styles.emptyState}>
-                <Text type="secondary">暂无角色数据</Text>
-              </div>
+            {!loadingData && !loadError && !roleList.length && (
+              <div className={styles.emptyState}>暂无角色</div>
             )}
           </Card>
         </Col>
@@ -443,40 +376,17 @@ const PermissionsContent = () => {
           <Card
             variant="borderless"
             className={styles.fillCard}
-            style={{ height: '100%' }}
-            title={
-              selectedRole ? (
-                <Space size={10} className={styles.permissionHeader}>
-                  <SafetyCertificateOutlined className="text-[#1677ff]" />
-                  <span>
-                    <Text strong>{selectedRole.name}</Text>
-                    <Text type="secondary" className={styles.permissionHeaderSuffix}>
-                      权限配置
-                    </Text>
-                  </span>
-                </Space>
-              ) : (
-                <Text type="secondary">请先选择角色</Text>
-              )
-            }
-            loading={loadingData}
+            title={<span className={styles.permissionHeader}>{selectedRole ? `${selectedRole.name} 的权限` : '权限配置'}</span>}
           >
-            {!selectedRole ? (
-              <div className={styles.permissionEmpty}>
-                <SafetyCertificateOutlined className={styles.permissionEmptyIcon} />
-                <Text type="secondary">从左侧选择一个角色以配置权限</Text>
-              </div>
-            ) : (
+            {selectedRole && (
               <div>
                 {isSelectedSuperAdminRole && (
-                  <div className={styles.lockNotice}>
-                    超级管理员拥有全部权限，权限配置不可收回。
-                  </div>
+                  <div className={styles.lockNotice}>超级管理员拥有全部权限，无法单独移除</div>
                 )}
 
                 {Object.entries(groupedPermissions).map(([moduleKey, modulePermissionList]) => {
                   const checkedPermissionCount = modulePermissionList.filter((permission) =>
-                    checkedPermissionIds.has(permission.id),
+                    checked(permission.id),
                   ).length;
                   const checkedAllPermissions = checkedPermissionCount === modulePermissionList.length;
                   const moduleIndeterminate = checkedPermissionCount > 0 && checkedPermissionCount < modulePermissionList.length;
@@ -484,17 +394,14 @@ const PermissionsContent = () => {
                   return (
                     <div key={moduleKey} className={styles.moduleCard}>
                       <div className={styles.moduleHeader}>
-                        <Space size={8}>
-                          <Checkbox
-                            checked={checkedAllPermissions}
-                            indeterminate={moduleIndeterminate}
-                            disabled={isSelectedSuperAdminRole}
-                            onChange={() => toggleModulePermissions(modulePermissionList)}
-                          />
-                          <Text strong className="text-[13px]">
-                            {moduleLabels[moduleKey] ?? moduleKey}
-                          </Text>
-                        </Space>
+                        <Checkbox
+                          checked={checkedAllPermissions}
+                          indeterminate={moduleIndeterminate}
+                          disabled={isSelectedSuperAdminRole || busy}
+                          onChange={() => setChecked(modulePermissionList, !checkedAllPermissions)}
+                        >
+                          {moduleLabels[moduleKey] ?? moduleKey}
+                        </Checkbox>
                         <Text type="secondary" className={styles.mutedText}>
                           {checkedPermissionCount} / {modulePermissionList.length}
                         </Text>
@@ -505,16 +412,13 @@ const PermissionsContent = () => {
                           {modulePermissionList.map((permission) => (
                             <Col key={permission.id} xs={24} sm={12} md={8} lg={6}>
                               <Checkbox
-                                checked={checkedPermissionIds.has(permission.id)}
-                                disabled={isSelectedSuperAdminRole}
-                                onChange={() => togglePermission(permission.id)}
+                                className={styles.permission}
+                                checked={checked(permission.id)}
+                                disabled={isSelectedSuperAdminRole || busy}
+                                onChange={event => setChecked([permission], event.target.checked)}
                               >
-                                <Text className="text-[13px]">{permission.name}</Text>
-                                <div>
-                                  <Text type="secondary" className={styles.codeText}>
-                                    {permission.code}
-                                  </Text>
-                                </div>
+                                {permission.name}
+                                <span className={styles.codeText}>{permission.code}</span>
                               </Checkbox>
                             </Col>
                           ))}
@@ -530,11 +434,22 @@ const PermissionsContent = () => {
                   </div>
                 )}
 
-                {hasPendingChanges && !isSelectedSuperAdminRole && (
+                {(added.length > 0 || removed.length > 0) && !isSelectedSuperAdminRole && (
                   <div className={styles.footerActions}>
-                    <Button onClick={handleCancel}>取消</Button>
-                    <Button type="primary" loading={savingConfig} onClick={handleSave}>
-                      保存配置
+                    <div className={styles.summary} aria-live="polite">
+                      <div>{selectedRole.name} · {selectedRole.userCount} 名成员</div>
+                      {!!added.length && <div>新增 {added.length} 项　{added.map(p => p.name).join('、')}</div>}
+                      {!!removed.length && <div>移除 {removed.length} 项　{removed.map(p => p.name).join('、')}</div>}
+                    </div>
+                    {saveError?.id === selectedRole.id && (
+                      <div role="alert" className={styles.feedback}>
+                        <span>{saveError.message}。载入时会保留本次修改。</span>
+                        <Button onClick={loadData} loading={loadingData}>载入最新权限</Button>
+                      </div>
+                    )}
+                    <Button onClick={handleCancel} disabled={busy}>撤销本次修改</Button>
+                    <Button type="primary" loading={savingConfig} disabled={loadingData} onClick={handleSave}>
+                      保存权限
                     </Button>
                   </div>
                 )}
@@ -548,9 +463,10 @@ const PermissionsContent = () => {
         title={roleModalMode === 'create' ? '新建角色' : '编辑角色'}
         open={roleModalOpen}
         onOk={handleRoleModalOk}
-        onCancel={() => setRoleModalOpen(false)}
+        onCancel={() => { if (!submittingRoleModal) setRoleModalOpen(false); }}
         confirmLoading={submittingRoleModal}
-        okText={roleModalMode === 'create' ? '创建' : '保存'}
+        cancelButtonProps={{ disabled: submittingRoleModal }}
+        okText={roleModalMode === 'create' ? '创建角色' : '保存描述'}
         cancelText="取消"
         destroyOnHidden
         width={460}

@@ -2,34 +2,34 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Alert,
   Button,
   Card,
   Form,
+  Grid,
   Input,
   Modal,
   Select,
   Space,
   Table,
   Tabs,
-  Tag,
   Typography,
   message,
 } from 'antd';
 import {
   ArrowRightOutlined,
   PlusOutlined,
-  CheckOutlined,
-  CloseOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { request } from '@/lib/request';
 import { usePermission } from '@/hooks/usePermission';
 import { PERMISSIONS } from '@/constants/permission';
+import { formatDateTime } from '@/lib/format';
+import { roleChanges, type RolePermissions } from '@/lib/role-changes';
+import styles from './approvals-content.module.css';
 import {
   roleLabel,
   parseRisks,
-  evalRoleChangeRisks,
-  type Risk,
 } from '@/lib/governance';
 
 const { Text } = Typography;
@@ -68,50 +68,50 @@ interface GovStats {
   autoReclaimRate: number | null;
 }
 
-const STATUS_TAG: Record<string, { color: string; text: string }> = {
-  PENDING: { color: 'processing', text: '待审批' },
-  APPROVED: { color: 'success', text: '已通过' },
-  REJECTED: { color: 'error', text: '已驳回' },
-};
+const statuses = { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已驳回' };
+type Decision = 'approve' | 'reject';
+type RequestForm = { targetUserId: number; toRole: 'ADMIN' | 'USER'; reason?: string };
 
 function RoleDiff({ from, to }: { from: string; to: string }) {
-  return (
-    <Space size={6}>
-      <Tag>{roleLabel(from)}</Tag>
-      <ArrowRightOutlined style={{ fontSize: 12, color: 'var(--color-primary, #1677ff)' }} />
-      <Tag color="blue">{roleLabel(to)}</Tag>
-    </Space>
-  );
+  return <Space size={6} wrap>{roleLabel(from)}<ArrowRightOutlined />{roleLabel(to)}</Space>;
 }
 
-function RiskTags({ risks }: { risks: Risk[] }) {
-  if (!risks.length) return <Text type="secondary">无</Text>;
+function Impact({ from, to, roles }: { from: string; to: string; roles: RolePermissions }) {
+  if (!roles[from] || !roles[to]) return <Text type="secondary">未读取到角色权限，请刷新后核对</Text>;
+  const { added, removed } = roleChanges(from, to, roles);
   return (
-    <Space size={4} wrap>
-      {risks.map((r, i) => (
-        <Tag key={i} color={r.level === 'high' ? 'red' : 'orange'}>
-          {r.text}
-        </Tag>
-      ))}
-    </Space>
+    <>
+      {added.length > 0 && <div className={styles.line}><span>新增权限</span><span>{added.join('、')}</span></div>}
+      {removed.length > 0 && <div className={styles.line}><span>移除权限</span><span>{removed.join('、')}</span></div>}
+      {!added.length && !removed.length && <Text type="secondary">两个角色的权限配置相同</Text>}
+      {to === 'USER' && <span className={styles.attention}>降为普通用户后，该账号的自定义角色也会移除</span>}
+      {roles[to].includes(PERMISSIONS.TEMP_GRANT) && !roles[from].includes(PERMISSIONS.TEMP_GRANT) && (
+        <span className={styles.attention}>该账号将能把其他用户临时提升为管理员</span>
+      )}
+    </>
   );
 }
 
 export default function ApprovalsContent() {
   const { hasPermission } = usePermission();
+  const compact = !Grid.useBreakpoint().md;
   const canApprove = hasPermission(PERMISSIONS.CHANGE_APPROVE);
 
   const [scope, setScope] = useState<'todo' | 'mine'>(canApprove ? 'todo' : 'mine');
+  const [roles, setRoles] = useState<RolePermissions>({});
   const [list, setList] = useState<ChangeRequestItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [deciding, setDeciding] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [expanded, setExpanded] = useState<number>();
+  const [decision, setDecision] = useState<Decision>();
+  const [deciding, setDeciding] = useState(false);
+  const [decisionError, setDecisionError] = useState('');
   const [stats, setStats] = useState<GovStats | null>(null);
-
-  // 发起变更弹窗
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [users, setUsers] = useState<UserOption[]>([]);
-  const [form] = Form.useForm<{ targetUserId: number; toRole: 'ADMIN' | 'USER'; reason?: string }>();
+  const [form] = Form.useForm<RequestForm>();
   const selectedUserId = Form.useWatch('targetUserId', form);
   const selectedToRole = Form.useWatch('toRole', form);
 
@@ -124,27 +124,33 @@ export default function ApprovalsContent() {
     }
   }, []);
 
-  const load = useCallback(async () => {
+  const refresh = useCallback(async () => {
+    setExpanded(undefined);
+    setDecision(undefined);
+    setDecisionError('');
+    setLoadError('');
     setLoading(true);
     try {
-      const res = await request<{ list: ChangeRequestItem[] }>('/api/change-requests', {
+      const res = await request<{ list: ChangeRequestItem[]; rolePermissions: RolePermissions }>('/api/change-requests', {
         params: { scope, pageSize: 100 },
       });
+      setRoles(res.data.rolePermissions ?? {});
       setList(res.data.list);
       loadStats();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '加载失败');
+      setLoadError(e instanceof Error ? e.message : '无法读取申请');
     } finally {
       setLoading(false);
     }
   }, [scope, loadStats]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    refresh();
+  }, [refresh]);
 
   const openModal = async () => {
     form.resetFields();
+    setSubmitError('');
     setOpen(true);
     try {
       const res = await request<{ list: UserOption[] }>('/api/users', {
@@ -154,126 +160,113 @@ export default function ApprovalsContent() {
       setUsers(res.data.list.filter((u) => u.role !== 'SUPER_ADMIN'));
     } catch {
       setUsers([]);
+      setSubmitError('无法读取用户列表');
     }
   };
 
-  const submit = async () => {
-    const values = await form.validateFields();
+  const fromRolePreview = users.find((u) => u.id === selectedUserId)?.role;
+
+  const submit = async (values: RequestForm) => {
+    if (submitting || !fromRolePreview || fromRolePreview === values.toRole) return;
     setSubmitting(true);
+    setSubmitError('');
     try {
       await request('/api/change-requests', {
         method: 'POST',
-        data: {
-          type: 'ASSIGN_ROLE',
-          targetUserId: values.targetUserId,
-          toRole: values.toRole,
-          reason: values.reason,
-        },
+        data: { type: 'ASSIGN_ROLE', ...values, reason: values.reason?.trim() },
       });
-      message.success('已提交审批');
+      message.success('已提交角色变更申请');
       setOpen(false);
       if (scope !== 'mine') setScope('mine');
-      else load();
+      else refresh();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '提交失败');
+      setSubmitError(e instanceof Error ? e.message : '未能提交申请，请重试');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const decide = async (id: number, decision: 'approve' | 'reject') => {
-    setDeciding(id);
+  const decide = async (id: number) => {
+    if (!canApprove || deciding || !decision || expanded !== id) return;
+    setDeciding(true);
     try {
       const res = await request<boolean>(`/api/change-requests/${id}/decision`, {
-        method: 'POST',
-        data: { decision },
+        method: 'POST', data: { decision },
       });
-      message.success(res.message || (decision === 'approve' ? '已通过' : '已驳回'));
-      load();
+      message.success(res.message);
+      refresh();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '操作失败');
+      setDecisionError(e instanceof Error ? e.message : '无法确认审批结果，请核对最新记录');
     } finally {
-      setDeciding(null);
+      setDeciding(false);
+      setDecision(undefined);
     }
   };
 
-  // 弹窗内实时预览：当前用户角色 → 目标角色 + 风险
-  const fromRolePreview = users.find((u) => u.id === selectedUserId)?.role;
-  const previewRisks =
-    fromRolePreview && selectedToRole
-      ? evalRoleChangeRisks({ fromRole: fromRolePreview, toRole: selectedToRole })
-      : [];
-
   const columns: ColumnsType<ChangeRequestItem> = [
-    { title: '申请人', dataIndex: 'requesterUsername', width: 120 },
+    { title: '变更对象', dataIndex: 'targetUsername', ellipsis: true },
     {
-      title: '变更对象',
-      dataIndex: 'targetUsername',
-      width: 130,
-      render: (v: string) => <Text strong>{v}</Text>,
-    },
-    {
-      title: '角色变更',
-      key: 'diff',
-      width: 200,
+      title: '角色变更', key: 'diff', responsive: ['md'], width: 204,
       render: (_, r) => <RoleDiff from={r.fromRole} to={r.toRole} />,
     },
+    { title: '申请人', dataIndex: 'requesterUsername', responsive: ['md'], ellipsis: true },
     {
-      title: '风险',
-      key: 'risks',
-      render: (_, r) => <RiskTags risks={parseRisks(r.risks)} />,
+      title: '状态', dataIndex: 'status', width: 100,
+      render: (status: ChangeRequestItem['status']) => (
+        <span className={status === 'PENDING' ? styles.attention : undefined}>{statuses[status]}</span>
+      ),
     },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 90,
-      render: (s: string) => {
-        const t = STATUS_TAG[s] ?? { color: 'default', text: s };
-        return <Tag color={t.color}>{t.text}</Tag>;
-      },
-    },
-    {
-      title: '提交时间',
-      dataIndex: 'createdAt',
-      width: 170,
-      render: (v: string) => new Date(v).toLocaleString('zh-CN'),
-    },
-    {
-      title: '操作',
-      key: 'action',
-      width: 160,
-      fixed: 'right',
-      render: (_, r) => {
-        if (r.status !== 'PENDING') {
-          return <Text type="secondary">{r.decidedByUsername ? `${r.decidedByUsername} 已处理` : '—'}</Text>;
-        }
-        if (!canApprove) return <Text type="secondary">待审批</Text>;
-        return (
-          <Space>
-            <Button
-              type="link"
-              size="small"
-              icon={<CheckOutlined />}
-              loading={deciding === r.id}
-              onClick={() => decide(r.id, 'approve')}
-            >
-              通过
-            </Button>
-            <Button
-              type="link"
-              size="small"
-              danger
-              icon={<CloseOutlined />}
-              loading={deciding === r.id}
-              onClick={() => decide(r.id, 'reject')}
-            >
-              驳回
-            </Button>
-          </Space>
-        );
-      },
-    },
+    { title: '提交时间', dataIndex: 'createdAt', responsive: ['md'], width: 188, render: formatDateTime },
   ];
+
+  function details(r: ChangeRequestItem) {
+    const pending = r.status === 'PENDING';
+    const risks = pending ? [] : parseRisks(r.risks);
+    return (
+      <div className={styles.details}>
+        <div className={styles.line}><span>账号</span><span>{r.targetUsername} <Text type="secondary">#{r.targetUserId}</Text></span></div>
+        {compact && (
+          <>
+            <div className={styles.line}><span>角色变更</span><RoleDiff from={r.fromRole} to={r.toRole} /></div>
+            <div className={styles.line}><span>申请人</span><span>{r.requesterUsername}<br />{formatDateTime(r.createdAt)}</span></div>
+          </>
+        )}
+        <div className={styles.line}><span>变更理由</span><span className={styles.reason}>{r.reason || '未填写'}</span></div>
+        {pending && <Impact roles={roles} from={r.fromRole} to={r.toRole} />}
+        {risks.map((risk) => (
+          <Text type="secondary" key={risk.text}>申请时提示　{risk.text}</Text>
+        ))}
+        {!pending && <Text type="secondary">{r.decidedByUsername}　{formatDateTime(r.decidedAt)}　{statuses[r.status]}</Text>}
+        {pending && canApprove && (
+          decisionError ? (
+            <div className={styles.actions} role="alert">
+              <span>{decisionError}</span>
+              <Button onClick={refresh}>刷新申请列表</Button>
+            </div>
+          ) : decision ? (
+            <div className={styles.actions}>
+              <span role="status">{decision === 'approve'
+                ? `将 ${r.targetUsername} 改为${roleLabel(r.toRole)}，批准后立即生效。`
+                : `驳回后不会修改 ${r.targetUsername} 的当前角色。`}</span>
+              <Space wrap>
+                <Button autoFocus disabled={deciding} onClick={() => setDecision(undefined)}>返回核对</Button>
+                <Button type="primary" danger={decision === 'reject'} loading={deciding} onClick={() => decide(r.id)}>
+                  {decision === 'approve' ? `批准改为${roleLabel(r.toRole)}` : '确认驳回申请'}
+                </Button>
+              </Space>
+            </div>
+          ) : (
+            <div className={styles.actions}>
+              <Button onClick={() => setDecision('reject')}>驳回申请</Button>
+              {roles[r.fromRole] && roles[r.toRole]
+                ? <Button type="primary" onClick={() => setDecision('approve')}>批准申请</Button>
+                : <Button onClick={refresh}>刷新角色权限</Button>}
+            </div>
+          )
+        )}
+      </div>
+    );
+  }
 
   const tabItems = canApprove
     ? [
@@ -287,62 +280,76 @@ export default function ApprovalsContent() {
       variant="borderless"
       title="审批中心"
       extra={
-        <Button type="primary" icon={<PlusOutlined />} disabled={!hasPermission(PERMISSIONS.CHANGE_SUBMIT) || !hasPermission(PERMISSIONS.USER_VIEW)} onClick={openModal}>
+        <Button type="primary" icon={<PlusOutlined />} disabled={deciding || !hasPermission(PERMISSIONS.CHANGE_SUBMIT) || !hasPermission(PERMISSIONS.USER_VIEW)} onClick={openModal}>
           发起角色变更
         </Button>
       }
     >
       {stats && (
-        <div className="stat-strip stat-strip-6">
-          {[
-            { label: '待审批', value: stats.pending, warn: stats.pending > 0 },
-            { label: '已通过', value: stats.approved, warn: false },
-            { label: '已驳回', value: stats.rejected, warn: false },
-            { label: '生效中临时授权', value: stats.activeGrants, warn: false },
-            { label: '已自动回收', value: stats.expiredGrants, warn: false },
-            {
-              label: '按时回收率',
-              value: stats.autoReclaimRate != null ? `${stats.autoReclaimRate}%` : '—',
-              warn: false,
-            },
-          ].map((item) => (
-            <div key={item.label} className="stat-cell">
-              <div className="stat-label">{item.label}</div>
-              <div className="stat-value" style={item.warn ? { color: 'var(--color-warning)' } : undefined}>{item.value}</div>
-            </div>
-          ))}
+        <div className={styles.stats}>
+          <span className={stats.pending > 0 ? styles.attention : undefined}>待审批 {stats.pending}</span>
+          <span>已通过 {stats.approved}</span>
+          <span>已驳回 {stats.rejected}</span>
+          <details>
+            <summary>临时授权统计</summary>
+            未回收 {stats.activeGrants}　已自动回收 {stats.expiredGrants}　自动回收占比 {stats.autoReclaimRate == null ? '—' : stats.autoReclaimRate + '%'}
+          </details>
         </div>
       )}
       <Tabs
         activeKey={scope}
         onChange={(k) => setScope(k as 'todo' | 'mine')}
-        items={tabItems}
+        items={tabItems.map((item) => ({ ...item, disabled: deciding }))}
       />
-      <Table<ChangeRequestItem>
-        rowKey="id"
-        loading={loading}
-        columns={columns}
-        dataSource={list}
-        scroll={{ x: 980 }}
-        pagination={{ pageSize: 10, hideOnSinglePage: true }}
-        expandable={{
-          rowExpandable: (r) => Boolean(r.reason),
-          expandedRowRender: (r) => (
-            <Text type="secondary">变更理由：{r.reason || '（未填写）'}</Text>
-          ),
-        }}
-      />
+      {loadError ? (
+        <Alert type="error" message={loadError} action={<Button onClick={refresh}>重新加载</Button>} />
+      ) : (
+        <Table<ChangeRequestItem>
+          rowKey="id"
+          loading={loading}
+          columns={columns}
+          dataSource={list}
+          rowClassName={styles.requestRow}
+          scroll={compact ? undefined : { x: 800 }}
+          size={compact ? 'small' : 'middle'}
+          locale={{ emptyText: loading ? '正在读取申请' : scope === 'todo' ? '暂无待审批的申请' : '还没有提交过申请' }}
+          pagination={{ pageSize: 10, disabled: deciding, hideOnSinglePage: true, showSizeChanger: false }}
+          expandable={{
+            expandRowByClick: true,
+            columnWidth: 48,
+            expandedRowKeys: expanded === undefined ? [] : [expanded],
+            onExpand: (next, r) => {
+              if (deciding) return;
+              setDecision(undefined);
+              setDecisionError('');
+              setExpanded(next ? r.id : undefined);
+            },
+            expandIcon: ({ expanded: showing, onExpand, record }) => (
+              <Button type="text" size="small" disabled={deciding}
+                aria-label={`${showing ? '收起' : '查看'} ${record.targetUsername} 的角色申请`}
+                aria-expanded={showing} onClick={(e) => { e.stopPropagation(); onExpand(record, e); }}>
+                {showing ? '−' : '+'}
+              </Button>
+            ),
+            expandedRowRender: details,
+          }}
+        />
+      )}
 
       <Modal
         title="发起角色变更"
         open={open}
-        onCancel={() => setOpen(false)}
-        onOk={submit}
+        onCancel={() => { if (!submitting) setOpen(false); }}
+        onOk={() => form.submit()}
+        okButtonProps={{ disabled: !fromRolePreview || !selectedToRole || selectedToRole === fromRolePreview }}
+        cancelButtonProps={{ disabled: submitting }}
+        closable={!submitting}
         okText="提交审批"
+        cancelText="取消"
         confirmLoading={submitting}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" autoComplete="off">
+        <Form form={form} layout="vertical" autoComplete="off" onFinish={submit} disabled={submitting}>
           <Form.Item
             label="目标用户"
             name="targetUserId"
@@ -366,39 +373,23 @@ export default function ApprovalsContent() {
             <Select
               placeholder="选择目标角色"
               options={[
-                { value: 'ADMIN', label: '管理员 (ADMIN)' },
-                { value: 'USER', label: '普通用户 (USER)' },
+                { value: 'ADMIN', label: '管理员', disabled: fromRolePreview === 'ADMIN' },
+                { value: 'USER', label: '普通用户', disabled: fromRolePreview === 'USER' },
               ]}
             />
           </Form.Item>
 
-          {fromRolePreview && selectedToRole && (
-            <div
-              style={{
-                marginBottom: 16,
-                padding: '10px 12px',
-                background: 'var(--fill-quaternary, #fafafa)',
-                borderRadius: 8,
-              }}
-            >
-              <div style={{ marginBottom: 8 }}>
-                <Text type="secondary" style={{ marginRight: 8 }}>
-                  变更预览：
-                </Text>
-                <RoleDiff from={fromRolePreview} to={selectedToRole} />
-              </div>
-              <div>
-                <Text type="secondary" style={{ marginRight: 8 }}>
-                  风险：
-                </Text>
-                <RiskTags risks={previewRisks} />
-              </div>
+          {fromRolePreview && selectedToRole && fromRolePreview !== selectedToRole && (
+            <div className={styles.details}>
+              <RoleDiff from={fromRolePreview} to={selectedToRole} />
+              <Impact roles={roles} from={fromRolePreview} to={selectedToRole} />
             </div>
           )}
 
           <Form.Item label="变更理由" name="reason">
             <Input.TextArea rows={3} placeholder="简要说明变更原因（便于审批与审计回溯）" />
           </Form.Item>
+          {submitError && <Alert type="error" message={submitError} />}
         </Form>
       </Modal>
     </Card>

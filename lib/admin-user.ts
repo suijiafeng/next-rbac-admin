@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { PERMISSIONS } from '@/constants/permission';
 import { getAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { accessRoleSelect, configuredPermissions, type StoredRole } from '@/lib/permission-map';
@@ -67,11 +68,14 @@ export async function resolveUserAccess(
     const roles = assignments.map(({ role }) => role);
     const active = effectiveRoleNames(roles.map(r => r.name), grants);
     const role = resolveRoleFromNames(active.filter(name => ['SUPER_ADMIN', 'ADMIN', 'USER'].includes(name)));
+    // 旧库降级时可能留下自定义角色。明确绑定 USER 后只取当前内置角色，临时提升时也不恢复遗留权限。
+    const explicitUser = active.includes('USER');
     const selected = roles.filter(r => active.includes(r.name) &&
-      (r.name === role || !['SUPER_ADMIN', 'ADMIN', 'USER'].includes(r.name.toUpperCase())));
-    const permissions = Array.from(new Set(selected.flatMap(configuredPermissions)));
+      (r.name === role || (!explicitUser && !['SUPER_ADMIN', 'ADMIN', 'USER'].includes(r.name.toUpperCase()))));
     const temporaryAdmin = role === 'ADMIN' && grants.some(g => g.grantedRole.toUpperCase() === 'ADMIN');
-    return { role, permissions, temporaryAdmin };
+    const permissions = new Set(selected.flatMap(configuredPermissions));
+    if (temporaryAdmin) permissions.delete(PERMISSIONS.TEMP_GRANT);
+    return { role, permissions: Array.from(permissions), temporaryAdmin };
   } catch (error) {
     console.error('临时授权有效性评估失败:', error);
     throw new Error('临时授权校验失败，请稍后重试');

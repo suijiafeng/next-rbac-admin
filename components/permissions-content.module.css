@@ -1,16 +1,3 @@
-.page {
-  padding: 0;
-}
-
-.header {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-
 .layoutRow {
   align-items: stretch;
 }
@@ -25,70 +12,81 @@
 }
 
 .roleCard {
-  padding: 14px 16px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-container);
-  cursor: pointer;
-  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px;
   margin-bottom: 8px;
+  border: 1px solid var(--border-base);
+  border-radius: 8px;
 }
 
 .roleCard:hover {
   background: var(--bg-hover);
 }
 
-.roleCardSelected {
+.roleCardSelected,
+.roleCardSelected:hover {
   border-color: var(--color-primary);
   background: var(--bg-active);
 }
 
-.roleCardSelected:hover {
-  background: var(--bg-active);
-}
-
-.roleCardHeader {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-}
-
-.roleMeta {
+.roleSelect {
   flex: 1;
+  display: grid;
+  gap: 4px;
   min-width: 0;
-}
-
-.roleTitleRow {
-  margin-bottom: 4px;
-}
-
-.roleTag {
-  border-radius: 10px;
-  font-size: 11px;
-  padding: 0 7px;
-}
-
-.mutedText {
-  font-size: 12px;
-}
-
-.roleStats {
-  margin-top: 6px;
-}
-
-.membershipNote {
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--bg-subtle);
+  border: none;
+  padding: 4px;
   color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  background: transparent;
+}
+
+.roleSelect:focus-visible,
+.membershipNote summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.roleName {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.mutedText,
+.codeText {
   font-size: 12px;
-  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.pending {
+  color: var(--color-primary-active);
+}
+
+.membershipNote,
+.lockNotice {
+  margin-bottom: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.membershipNote summary {
+  cursor: pointer;
+}
+
+.membershipNote[open] {
+  max-height: 200px;
+  overflow-y: auto;
 }
 
 .iconButton {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .emptyState {
@@ -97,36 +95,10 @@
 }
 
 .permissionHeader {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.permissionHeaderSuffix {
-  font-size: 13px;
-  margin-left: 8px;
-}
-
-.permissionEmpty {
-  text-align: center;
-  padding: 64px 0;
-}
-
-.permissionEmptyIcon {
-  font-size: 40px;
-  color: var(--text-disabled);
   display: block;
-  margin-bottom: 12px;
-}
-
-.lockNotice {
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid rgba(250, 173, 20, 0.35);
-  border-radius: 8px;
-  background: rgba(250, 173, 20, 0.08);
-  color: var(--text-secondary);
-  font-size: 13px;
+  padding-block: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .moduleCard {
@@ -140,7 +112,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px;
+  padding: 8px 16px;
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -149,16 +121,85 @@
   padding: 12px 16px;
 }
 
+.permission {
+  width: 100%;
+  min-height: 40px;
+  overflow-wrap: anywhere;
+}
+
+.moduleCard input {
+  scroll-margin-bottom: min(240px, 40vh);
+}
+
 .codeText {
-  font-size: 11px;
+  display: block;
   font-family: monospace;
 }
 
 .footerActions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 8px;
+  padding-block: 12px;
+  border-top: 1px solid var(--border-base);
+  background: var(--bg-container);
+}
+
+.summary,
+.feedback {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.summary {
+  max-height: 18vh;
+  overflow: auto;
+  color: var(--text-secondary);
+}
+
+.summary > div:first-child {
+  color: var(--text-primary);
+}
+
+.feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+
+@media (max-width: 767px) {
+  .page :global(.ant-card-body),
+  .moduleBody {
+    padding: 12px;
+  }
+
+  .page :global(.ant-card-head),
+  .moduleHeader {
+    padding-inline: 12px;
+  }
+
+  .moduleHeader {
+    min-height: 44px;
+  }
+
+  .page :global(.ant-btn) {
+    min-height: 40px;
+  }
+
+  .iconButton {
+    min-width: 36px;
+  }
+
+  .footerActions {
+    justify-content: flex-start;
+  }
 }
 
 .modalForm {

@@ -69,52 +69,19 @@ export async function PUT(
       return apiError('用户状态参数不合法', 400);
     }
 
-    const currentUser = await prisma.user.findUnique({
-      where: {
-        id,
-      },
-      include: {
-        userRoles: {
-          select: {
-            role: { select: { name: true } },
-          },
-        },
-      },
-    });
+    return await prisma.$transaction(async tx => {
+      const currentUser = await tx.user.findUnique({ where: { id }, select: userSelect });
+      if (!currentUser) return apiError('用户不存在', 404);
+      if (resolveRoleFromNames(currentUser.userRoles.map(ur => ur.role.name)) === 'SUPER_ADMIN') {
+        return apiError('不能编辑超级管理员账号', 403);
+      }
 
-    if (!currentUser) {
-      return apiError('用户不存在', 404);
-    }
+      const existedUser = await tx.user.findFirst({
+        where: { id: { not: id }, OR: [{ username }, ...(email ? [{ email }] : [])] },
+        select: { id: true },
+      });
+      if (existedUser) return apiError('用户名或邮箱已存在', 400);
 
-    const targetUserRole = resolveRoleFromNames(currentUser.userRoles.map((ur) => ur.role.name));
-    if (targetUserRole === 'SUPER_ADMIN') {
-      return apiError('不能编辑超级管理员账号', 403);
-    }
-
-
-    const existedUser = await prisma.user.findFirst({
-      where: {
-        AND: [
-          {
-            id: {
-              not: id,
-            },
-          },
-          {
-            OR: [
-              { username },
-              ...(email ? [{ email }] : []),
-            ],
-          },
-        ],
-      },
-    });
-
-    if (existedUser) {
-      return apiError('用户名或邮箱已存在', 400);
-    }
-
-    const updatedUser = await prisma.$transaction(async tx => {
       const data = { username, nickname, email: email || null, status: nextStatus };
       const updated = await tx.user.update({ where: { id }, data, select: userSelect });
       const fields = (Object.keys(data) as (keyof typeof data)[]).filter(key => currentUser[key] !== data[key]);
@@ -129,11 +96,13 @@ export async function PUT(
           detail: { fields },
         }, tx);
       }
-      return updated;
-    });
-
-    return apiSuccess(formatUser(updatedUser), '编辑成功');
+      return apiSuccess(formatUser(updated), '编辑成功');
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error) {
+      if (error.code === 'P2034') return apiError('用户资料已变化，请刷新后核对', 409);
+      if (error.code === 'P2002') return apiError('用户名或邮箱已存在', 409);
+    }
     return handleApiError(error, '编辑用户失败', 'PUT /api/users/[id] error');
   }
 }
@@ -151,35 +120,14 @@ export async function DELETE(
       return apiError('用户 ID 不合法', 400);
     }
 
-    const currentUser = await prisma.user.findUnique({
-      where: { id },
-      include: {
-        userRoles: {
-          select: {
-            role: { select: { name: true } },
-          },
-        },
-      },
-    });
+    return await prisma.$transaction(async tx => {
+      const currentUser = await tx.user.findUnique({ where: { id }, select: userSelect });
+      if (!currentUser) return apiError('用户不存在', 404);
+      if (resolveRoleFromNames(currentUser.userRoles.map(ur => ur.role.name)) === 'SUPER_ADMIN') {
+        return apiError('超级管理员不能删除', 403);
+      }
+      if (actor.id === id) return apiError('不能删除自己的账号', 400);
 
-    if (!currentUser) {
-      return apiError('用户不存在', 404);
-    }
-
-    const currentUserRole = resolveRoleFromNames(
-      currentUser.userRoles.map((item) => item.role.name),
-    );
-
-    if (currentUserRole === 'SUPER_ADMIN') {
-      return apiError('超级管理员不能删除', 403);
-    }
-
-    // 防止删除自己（在角色检查之后，避免信息泄露）
-    if (actor.id === id) {
-      return apiError('不能删除自己的账号', 400);
-    }
-
-    await prisma.$transaction(async tx => {
       await tx.user.delete({ where: { id } });
       await writeAuditLog({
         actorId: actor.id,
@@ -189,10 +137,12 @@ export async function DELETE(
         targetId: id,
         targetLabel: currentUser.username,
       }, tx);
-    });
-
-    return apiSuccess(true, '删除成功');
+      return apiSuccess(true, '删除成功');
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2034') {
+      return apiError('用户资料已变化，请刷新后核对', 409);
+    }
     return handleApiError(error, '删除用户失败', 'DELETE /api/users/[id] error');
   }
 }

@@ -5,12 +5,14 @@ const {
   mockUserFindUnique,
   mockRoleFind,
   mockTransaction,
+  deleteRoles,
   mockWriteAuditLog,
 } = vi.hoisted(() => ({
   mockRequireRole: vi.fn(),
   mockUserFindUnique: vi.fn(),
   mockRoleFind: vi.fn(),
   mockTransaction: vi.fn(),
+  deleteRoles: vi.fn(),
   mockWriteAuditLog: vi.fn(),
 }));
 
@@ -19,7 +21,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: mockUserFindUnique },
     role: { findUnique: mockRoleFind },
-    userRole: { deleteMany: vi.fn(), upsert: vi.fn() },
+    userRole: { deleteMany: deleteRoles, upsert: vi.fn() },
     $transaction: mockTransaction,
   },
 }));
@@ -116,10 +118,11 @@ describe('PATCH /api/users/[id]/role', () => {
 
   it('降为 USER 时审计 action 为 role.revoke_admin', async () => {
     mockUserFindUnique.mockReset()
-      .mockResolvedValueOnce({ ...TARGET_USER, userRoles: [{ role: { name: 'ADMIN' } }] })
+      .mockResolvedValueOnce({ ...TARGET_USER, userRoles: [{ role: { name: 'ADMIN' } }, { role: { name: 'operator' } }] })
       .mockResolvedValueOnce({ ...TARGET_USER, userRoles: [{ role: { name: 'USER' } }] });
     mockRoleFind.mockResolvedValue({ id: 10, name: 'USER' });
     await PATCH(makeRequest({ role: 'USER' }), ctx('2'));
+    expect(deleteRoles).toHaveBeenCalledWith({ where: { userId: 2, role: { name: { not: 'SUPER_ADMIN' } } } });
     expect(mockWriteAuditLog.mock.calls[0][0].action).toBe('role.revoke_admin');
   });
 });

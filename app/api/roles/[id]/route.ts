@@ -1,6 +1,5 @@
 import { writeAuditLog } from '@/lib/audit-log';
-import { validPermissionIds } from '@/lib/role-permissions';
-import { canAssignPermission } from '@/lib/permission-map';
+import { formatRole, roleSelect, validPermissionIds } from '@/lib/role-permissions';
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS } from '@/constants/permission';
@@ -23,9 +22,10 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { description, permissionIds } = body as {
+    const { description, permissionIds, updatedAt } = body as {
       description?: string;
       permissionIds?: number[];
+      updatedAt?: string;
     };
 
     const exists = await prisma.role.findUnique({ where: { id: roleId } });
@@ -33,16 +33,21 @@ export async function PUT(
     if (exists.name === 'SUPER_ADMIN' && permissionIds !== undefined) {
       return apiError('超级管理员权限不能被修改', 403);
     }
+    if ((permissionIds !== undefined || updatedAt !== undefined) && updatedAt !== exists.updatedAt.toISOString()) {
+      return apiError('角色版本已变化，请刷新后核对再保存', 409);
+    }
 
     if (permissionIds !== undefined && !(await validPermissionIds(exists.name, permissionIds))) {
       return apiError('包含不可分配的权限', 400);
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.role.update({
-        where: { id: roleId },
-        data: { description, updatedAt: new Date() },
+    return await prisma.$transaction(async (tx) => {
+      // 先按读取时的版本抢占更新权，保证同一毫秒内的两次保存也只有一次能覆盖权限。
+      const changed = await tx.role.updateMany({
+        where: { id: roleId, updatedAt: exists.updatedAt },
+        data: { description, updatedAt: new Date(Math.max(Date.now(), exists.updatedAt.getTime() + 1)) },
       });
+      if (!changed.count) return apiError('角色版本已变化，请刷新后核对再保存', 409);
 
       if (permissionIds !== undefined) {
         await tx.rolePermission.deleteMany({ where: { roleId } });
@@ -51,43 +56,16 @@ export async function PUT(
             data: permissionIds.map((pid) => ({ roleId, permissionId: pid })),
           });
         }
-        await writeAuditLog({
-          actorId: actor.id,
-          actorUsername: actor.username,
-          action: 'role.permissions',
-          targetType: 'role',
-          targetId: roleId,
-          targetLabel: exists.name,
-          detail: { permissionIds },
-        }, tx);
       }
+      await writeAuditLog({
+        actorId: actor.id, actorUsername: actor.username,
+        action: permissionIds === undefined ? 'role.update' : 'role.permissions',
+        targetType: 'role', targetId: roleId, targetLabel: exists.name,
+        detail: { permissionIds, description },
+      }, tx);
+      const updated = await tx.role.findUniqueOrThrow({ where: { id: roleId }, select: roleSelect });
+      return apiSuccess(formatRole(updated), '更新成功');
     });
-
-    const updated = await prisma.role.findUnique({
-      where: { id: roleId },
-      select: {
-        id: true,
-        name: true,
-        description: true,
-        createdAt: true,
-        rolePermissions: {
-          select: { permission: { select: { id: true, code: true, name: true } } },
-        },
-        _count: { select: { userRoles: true } },
-      },
-    });
-
-    return apiSuccess(
-      {
-        id: updated!.id,
-        name: updated!.name,
-        description: updated!.description,
-        createdAt: updated!.createdAt,
-        userCount: updated!._count.userRoles,
-        permissions: updated!.rolePermissions.map((rp) => rp.permission).filter(p => canAssignPermission(updated!.name, p.code)),
-      },
-      '更新成功',
-    );
   } catch (error) {
     return handleApiError(error, '更新角色失败', 'PUT /api/roles/[id] error');
   }
@@ -98,7 +76,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requirePermission(PERMISSIONS.ROLE_DELETE);
+    const { user: actor } = await requirePermission(PERMISSIONS.ROLE_DELETE);
 
     const { id } = await params;
     const roleId = Number(id);
@@ -107,19 +85,27 @@ export async function DELETE(
       return apiError('角色 ID 不合法', 400);
     }
 
-    const role = await prisma.role.findUnique({
-      where: { id: roleId },
-      include: { _count: { select: { userRoles: true } } },
-    });
+    return await prisma.$transaction(async tx => {
+      const role = await tx.role.findUnique({
+        where: { id: roleId },
+        select: { name: true, _count: { select: { userRoles: true } } },
+      });
+      if (!role) return apiError('角色不存在', 404);
+      if (['SUPER_ADMIN', 'ADMIN', 'USER'].includes(role.name)) return apiError('系统角色不能删除', 403);
+      if (role._count.userRoles > 0) return apiError('该角色下还有用户，不能删除', 400);
 
-    if (!role) return apiError('角色不存在', 404);
-    if (role.name === 'SUPER_ADMIN') return apiError('超级管理员角色不能删除', 403);
-    if (role._count.userRoles > 0) return apiError('该角色下还有用户，不能删除', 400);
-
-    await prisma.role.delete({ where: { id: roleId } });
-
-    return apiSuccess(null, '删除成功');
+      const deleted = await tx.role.deleteMany({ where: { id: roleId, userRoles: { none: {} } } });
+      if (!deleted.count) return apiError('角色成员已变化，请刷新后核对', 409);
+      await writeAuditLog({
+        actorId: actor.id, actorUsername: actor.username, action: 'role.delete',
+        targetType: 'role', targetId: roleId, targetLabel: role.name,
+      }, tx);
+      return apiSuccess(null, '删除成功');
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2034') {
+      return apiError('角色成员已变化，请刷新后核对', 409);
+    }
     return handleApiError(error, '删除角色失败', 'DELETE /api/roles/[id] error');
   }
 }

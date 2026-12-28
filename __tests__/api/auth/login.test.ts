@@ -22,8 +22,10 @@ const {
   mockCreateToken: vi.fn(),
 }));
 
+const tx = vi.hoisted(() => ({ loginAttempt: {}, auditLog: {} }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: (work: (client: typeof tx) => Promise<void>) => work(tx),
     systemSetting: { findUnique: mockFindUnique },
     user: { findFirst: mockFindFirst },
     tempGrant: { findMany: mockGrantFindMany },
@@ -169,7 +171,16 @@ describe('POST /api/auth/login', () => {
   it('登录成功后重置失败次数', async () => {
     mockFindFirst.mockResolvedValue(BASE_USER);
     await POST(makeRequest({ username: 'alice', password: '123456' }));
-    expect(mockResetAttempts).toHaveBeenCalledWith('alice');
+    expect(mockResetAttempts).toHaveBeenCalledWith('alice', tx);
+    expect(mockWriteAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'user.login' }), tx);
+  });
+
+  it('登录日志写入失败不下发会话', async () => {
+    mockFindFirst.mockResolvedValue(BASE_USER);
+    mockWriteAuditLog.mockRejectedValueOnce(new Error('audit unavailable'));
+    const res = await POST(makeRequest({ username: 'alice', password: '123456' }));
+    expect(res.status).toBe(500);
+    expect(res.headers.get('set-cookie')).toBeNull();
   });
 
   it('登录成功后设置 session cookie', async () => {

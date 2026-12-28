@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { validPermissionIds } from '@/lib/role-permissions';
-import { canAssignPermission } from '@/lib/permission-map';
+import { formatRole, roleSelect, validPermissionIds } from '@/lib/role-permissions';
+import { writeAuditLog } from '@/lib/audit-log';
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS } from '@/constants/permission';
@@ -16,18 +16,7 @@ export async function GET() {
     const [roles, totalUsers, assignments] = await Promise.all([
       prisma.role.findMany({
         orderBy: { id: 'asc' },
-        select: {
-          id: true,
-          name: true,
-          description: true,
-          createdAt: true,
-          rolePermissions: {
-            select: {
-              permission: { select: { id: true, code: true, name: true } },
-            },
-          },
-          _count: { select: { userRoles: true } },
-        },
+        select: roleSelect,
       }),
       prisma.user.count(),
       prisma.userRole.findMany({
@@ -38,15 +27,6 @@ export async function GET() {
         },
       }),
     ]);
-
-    const data = roles.map((r) => ({
-      id: r.id,
-      name: r.name,
-      description: r.description,
-      createdAt: r.createdAt,
-      userCount: r._count.userRoles,
-      permissions: r.rolePermissions.map((rp) => rp.permission).filter(p => canAssignPermission(r.name, p.code)),
-    }));
 
     const summary = summarizeRoleMemberships(
       totalUsers,
@@ -60,7 +40,7 @@ export async function GET() {
 
     return NextResponse.json({
       code: 0,
-      data,
+      data: roles.map(formatRole),
       message: 'success',
       summary,
     });
@@ -71,7 +51,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    await requirePermission(PERMISSIONS.ROLE_CREATE);
+    const { user: actor } = await requirePermission(PERMISSIONS.ROLE_CREATE);
 
     const body = await request.json();
     const { name, description, permissionIds } = body as {
@@ -94,38 +74,30 @@ export async function POST(request: Request) {
       return apiError('包含不可分配的权限', 400);
     }
 
-    const role = await prisma.role.create({
-      data: {
-        name,
-        description: description ?? null,
-        rolePermissions: permissionIds?.length
-          ? { create: permissionIds.map((pid) => ({ permissionId: pid })) }
-          : undefined,
-      },
-      select: {
-        id: true,
-        name: true,
-        description: true,
-        createdAt: true,
-        rolePermissions: {
-          select: { permission: { select: { id: true, code: true, name: true } } },
+    const role = await prisma.$transaction(async tx => {
+      const created = await tx.role.create({
+        data: {
+          name,
+          description: description ?? null,
+          rolePermissions: permissionIds?.length
+            ? { create: permissionIds.map((pid) => ({ permissionId: pid })) }
+            : undefined,
         },
-        _count: { select: { userRoles: true } },
-      },
+        select: roleSelect,
+      });
+      await writeAuditLog({
+        actorId: actor.id, actorUsername: actor.username, action: 'role.create',
+        targetType: 'role', targetId: created.id, targetLabel: created.name,
+        detail: { permissionIds: permissionIds ?? [] },
+      }, tx);
+      return created;
     });
 
-    return apiSuccess(
-      {
-        id: role.id,
-        name: role.name,
-        description: role.description,
-        createdAt: role.createdAt,
-        userCount: role._count.userRoles,
-        permissions: role.rolePermissions.map((rp) => rp.permission),
-      },
-      '创建成功',
-    );
+    return apiSuccess(formatRole(role), '创建成功');
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      return apiError('角色标识已存在', 409);
+    }
     return handleApiError(error, '创建角色失败', 'POST /api/roles error');
   }
 }

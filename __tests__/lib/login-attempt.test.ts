@@ -5,6 +5,7 @@ const { mockLoginAttempt } = vi.hoisted(() => ({
   mockLoginAttempt: {
     findUnique: vi.fn(),
     delete: vi.fn(),
+    deleteMany: vi.fn(),
     upsert: vi.fn(),
   },
 }));
@@ -89,14 +90,14 @@ describe('recordFailedAttempt', () => {
 });
 
 describe('resetAttempts', () => {
-  it('调用 prisma.loginAttempt.delete', async () => {
-    mockLoginAttempt.delete.mockResolvedValue({});
+  it('仅删除该账号的尝试记录', async () => {
+    mockLoginAttempt.deleteMany.mockResolvedValue({ count: 1 });
     await resetAttempts('user:alice');
-    expect(mockLoginAttempt.delete).toHaveBeenCalledWith({ where: { key: 'user:alice' } });
+    expect(mockLoginAttempt.deleteMany).toHaveBeenCalledWith({ where: { key: 'user:alice' } });
   });
 
-  it('删除不存在的 key 时不抛错（catch 吞掉）', async () => {
-    mockLoginAttempt.delete.mockRejectedValue(new Error('not found'));
+  it('删除不存在的 key 时不抛错', async () => {
+    mockLoginAttempt.deleteMany.mockResolvedValue({ count: 0 });
     await expect(resetAttempts('user:ghost')).resolves.toBeUndefined();
   });
 });

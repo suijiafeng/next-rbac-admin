@@ -25,3 +25,14 @@ export const permissionNames: Record<PermissionValue, string> = {
   [PERMISSIONS.GOODS_REVIEW]: '审核货品',
   [PERMISSIONS.OPS_VIEW]: '查看运营看板',
 };
+
+export type RolePermissions = Record<string, PermissionValue[]>;
+
+export function roleChanges(from: string, to: string, roles: RolePermissions) {
+  const before = roles[from] ?? [];
+  const after = roles[to] ?? [];
+  return {
+    added: after.filter((permission) => !before.includes(permission)).map((key) => permissionNames[key]),
+    removed: before.filter((permission) => !after.includes(permission)).map((key) => permissionNames[key]),
+  };
+}

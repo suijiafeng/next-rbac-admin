@@ -12,7 +12,7 @@ interface RouteContext {
 }
 
 /**
- * 应用一次角色变更：删除目标用户现有的 ADMIN/USER 角色，再 upsert 目标角色。
+ * 应用一次角色变更：降为普通用户时同时移除自定义角色。
  * 复刻项目原有 PATCH /api/users/[id]/role 的事务写法，仅在"审批通过"时调用。
  */
 async function applyRoleAssignment(userId: number, roleName: 'ADMIN' | 'USER') {
@@ -22,7 +22,7 @@ async function applyRoleAssignment(userId: number, roleName: 'ADMIN' | 'USER') {
   }
   await prisma.$transaction([
     prisma.userRole.deleteMany({
-      where: { userId, role: { name: { in: ['ADMIN', 'USER'] } } },
+      where: { userId, role: { name: roleName === 'USER' ? { not: 'SUPER_ADMIN' } : { in: ['ADMIN', 'USER'] } } },
     }),
     prisma.userRole.upsert({
       where: { userId_roleId: { userId, roleId: targetRole.id } },

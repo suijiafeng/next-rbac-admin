@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { accessRoleSelect, configuredPermissions } from '@/lib/permission-map';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS, Role } from '@/constants/permission';
 import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
@@ -34,12 +35,14 @@ export async function GET(request: Request) {
       where.status = 'PENDING';
     }
 
-    const [list, total] = await Promise.all([
+    const [list, total, roles] = await Promise.all([
       prisma.changeRequest.findMany({ where, orderBy: { id: 'desc' }, skip, take }),
       prisma.changeRequest.count({ where }),
+      prisma.role.findMany({ where: { name: { in: [Role.USER, Role.ADMIN] } }, select: accessRoleSelect }),
     ]);
 
-    return apiSuccess({ list, total, page, pageSize, canApprove });
+    const rolePermissions = Object.fromEntries(roles.map(r => [r.name, configuredPermissions(r)]));
+    return apiSuccess({ list, total, page, pageSize, canApprove, rolePermissions });
   } catch (error) {
     return handleApiError(error, '获取变更请求失败', 'GET /api/change-requests error');
   }

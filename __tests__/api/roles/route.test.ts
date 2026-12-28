@@ -10,8 +10,10 @@ const { mockRequirePermission, mockFindMany, mockFindUnique, mockCreate, mockUse
 }));
 
 vi.mock('@/lib/permission', () => ({ requirePermission: mockRequirePermission }));
+const tx = vi.hoisted(() => ({ role: { create: mockCreate }, auditLog: { create: vi.fn() } }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $transaction: (work: (client: typeof tx) => Promise<unknown>) => work(tx),
     role: { findMany: mockFindMany, findUnique: mockFindUnique, create: mockCreate },
     user: { count: mockUserCount },
     userRole: { findMany: mockUserRoleFindMany },
@@ -26,6 +28,7 @@ const MOCK_ROLES = [
     name: 'ADMIN',
     description: '管理员',
     createdAt: new Date('2024-01-01'),
+    updatedAt: new Date('2024-01-02'),
     rolePermissions: [{ permission: { id: 1, code: 'user:view', name: '查看用户' } }],
     _count: { userRoles: 3 },
   },
@@ -58,6 +61,7 @@ describe('GET /api/roles', () => {
     const body = await res.json();
     expect(body.code).toBe(0);
     expect(body.data[0].name).toBe('ADMIN');
+    expect(body.data[0].updatedAt).toBe(MOCK_ROLES[0].updatedAt.toISOString());
     expect(body.data[0].userCount).toBe(3);
     expect(body.data[0].permissions[0].code).toBe('user:view');
     expect(body.summary).toEqual({
@@ -78,8 +82,11 @@ describe('GET /api/roles', () => {
 });
 
 describe('POST /api/roles', () => {
+  beforeEach(() => {
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'admin' } });
+  });
+
   it('成功创建角色', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
     mockFindUnique.mockResolvedValue(null);
     mockCreate.mockResolvedValue({
       id: 10,
@@ -95,10 +102,12 @@ describe('POST /api/roles', () => {
     expect(body.code).toBe(0);
     expect(body.message).toBe('创建成功');
     expect(body.data.name).toBe('CUSTOM');
+    expect(tx.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: 'role.create', actorId: 1, targetId: '10' }),
+    });
   });
 
   it('角色名为空时返回 400', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
     const res = await POST(makeRequest({ name: '' }));
     const body = await res.json();
     expect(res.status).toBe(400);
@@ -106,7 +115,6 @@ describe('POST /api/roles', () => {
   });
 
   it('角色名已存在时返回 400', async () => {
-    mockRequirePermission.mockResolvedValue(undefined);
     mockFindUnique.mockResolvedValue({ id: 1, name: 'ADMIN' });
     const res = await POST(makeRequest({ name: 'ADMIN' }));
     expect(res.status).toBe(400);

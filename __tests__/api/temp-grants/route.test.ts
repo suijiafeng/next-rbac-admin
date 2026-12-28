@@ -16,7 +16,7 @@ const body = { targetUserId: 7, grantedRole: 'ADMIN', hours: 1, reason: '临时�
 const send = (value: unknown) => POST(new Request('http://localhost/api/temp-grants', { method: 'POST', body: JSON.stringify(value) }));
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.require.mockResolvedValue({ user: { id: 1, username: 'super' } });
+  mocks.require.mockResolvedValue({ user: { id: 1, username: 'super', role: 'SUPER_ADMIN' } });
   mocks.transaction.mockImplementation(async (work) => work(tx));
   mocks.target.mockResolvedValue({ id: 7, username: 'reader', userRoles: [{ role: { name: 'USER' } }] });
   mocks.role.mockResolvedValue({ id: 2, name: 'ADMIN' });
@@ -24,6 +24,19 @@ beforeEach(() => {
 });
 
 describe('临时授权事务边界', () => {
+  it.each([
+    { id: 7, role: 'ADMIN', temporaryAdmin: false },
+    { id: 1, role: 'ADMIN', temporaryAdmin: true },
+    { id: 1, role: 'USER', temporaryAdmin: false },
+  ])('拒绝自授、临时转授及普通账号发起授权 %j', async user => {
+    mocks.require.mockResolvedValue({ user });
+    expect((await send(body)).status).toBe(403);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+  it('常驻管理员仍可授予临时权限', async () => {
+    mocks.require.mockResolvedValue({ user: { id: 1, username: 'admin', role: 'ADMIN', temporaryAdmin: false } });
+    expect((await send(body)).status).toBe(200);
+  });
   it.each([null, [], { ...body, reason: {} }, { ...body, businessHoursOnly: 'false' }, { ...body, targetUserId: 1.5 }, { ...body, hours: '1' }])('非法类型在任何写入前被拒绝：%j', async (input) => {
     expect((await send(input)).status).toBe(400);
     expect(mocks.transaction).not.toHaveBeenCalled();

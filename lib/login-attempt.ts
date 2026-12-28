@@ -4,6 +4,7 @@
  * key 可以是用户名（登录场景）或 "ip:x.x.x.x"（注册场景），
  * 数据持久化在 login_attempts 表中，支持多实例 / Serverless 部署。
  */
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 锁定时长：15 分钟
@@ -44,6 +45,6 @@ export async function recordFailedAttempt(key: string): Promise<void> {
 }
 
 /** 操作成功后重置记录 */
-export async function resetAttempts(key: string): Promise<void> {
-  await prisma.loginAttempt.delete({ where: { key } }).catch(() => null);
+export async function resetAttempts(key: string, db: Pick<Prisma.TransactionClient, 'loginAttempt'> = prisma): Promise<void> {
+  await db.loginAttempt.deleteMany({ where: { key } });
 }
