@@ -3,14 +3,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   require: vi.fn(), transaction: vi.fn(), target: vi.fn(), role: vi.fn(), upsert: vi.fn(), grant: vi.fn(), audit: vi.fn(),
   outsideUpsert: vi.fn(), outsideGrant: vi.fn(),
+  findMany: vi.fn(), count: vi.fn(),
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
-  $transaction: mocks.transaction, userRole: { upsert: mocks.outsideUpsert }, tempGrant: { create: mocks.outsideGrant },
+  $transaction: mocks.transaction, userRole: { upsert: mocks.outsideUpsert },
+  tempGrant: { create: mocks.outsideGrant, findMany: mocks.findMany, count: mocks.count },
 } }));
 vi.mock('@/lib/permission', () => ({ requirePermission: mocks.require }));
 vi.mock('@/lib/audit-log', () => ({ writeAuditLog: mocks.audit }));
 vi.mock('@/lib/temp-grant', () => ({ expireDueGrants: vi.fn() }));
-import { POST } from '@/app/api/temp-grants/route';
+import { GET, POST } from '@/app/api/temp-grants/route';
+import { BUSINESS_HOURS } from '@/lib/governance';
 const tx = { user: { findUnique: mocks.target }, role: { findUnique: mocks.role }, userRole: { upsert: mocks.upsert }, tempGrant: { create: mocks.grant } };
 const body = { targetUserId: 7, grantedRole: 'ADMIN', hours: 1, reason: '临时处理工单', businessHoursOnly: false };
 const send = (value: unknown) => POST(new Request('http://localhost/api/temp-grants', { method: 'POST', body: JSON.stringify(value) }));
@@ -24,6 +27,21 @@ beforeEach(() => {
 });
 
 describe('临时授权事务边界', () => {
+  it.each([[8, false], [9, true], [20, true], [21, false]])('服务端 %i 点返回第 101 条记录的生效状态', async (hour, effective) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2030, 0, 1, hour));
+      mocks.count.mockResolvedValue(101);
+      mocks.findMany.mockResolvedValue([{
+        id: 1, status: 'ACTIVE', condition: JSON.stringify(BUSINESS_HOURS), expiresAt: new Date(2030, 0, 2),
+      }]);
+      const response = await GET(new Request('http://localhost/api/temp-grants?page=11&pageSize=10'));
+      expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 100, take: 10 }));
+      expect((await response.json()).data).toMatchObject({ total: 101, list: [{ id: 1, status: 'ACTIVE', effective }] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each([
     { id: 7, role: 'ADMIN', temporaryAdmin: false },
     { id: 1, role: 'ADMIN', temporaryAdmin: true },

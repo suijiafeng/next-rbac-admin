@@ -27,6 +27,7 @@ import { PERMISSIONS } from '@/constants/permission';
 import { formatDateTime } from '@/lib/format';
 import type { PageResponse } from '@/types/request';
 import { roleChanges, type RolePermissions } from '@/lib/role-changes';
+import type { ApprovalPreview } from '@/lib/role-approval';
 import styles from './approvals-content.module.css';
 import {
   roleLabel,
@@ -36,6 +37,7 @@ import {
 const { Text } = Typography;
 
 interface ChangeRequestItem {
+  approval?: ApprovalPreview;
   id: number;
   type: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -92,15 +94,20 @@ function PermissionChanges({ label, permissions }: { label: string; permissions:
   );
 }
 
-function Impact({ from, to, roles }: { from: string; to: string; roles: RolePermissions }) {
+function Impact({ from, to, roles, customRoles }: { from: string; to: string; roles: RolePermissions; customRoles?: string[] }) {
   if (!roles[from] || !roles[to]) return <Text type="secondary">未读取到角色权限，请刷新后核对</Text>;
   const { added, removed } = roleChanges(from, to, roles);
   return (
     <>
       <PermissionChanges label="新增权限" permissions={added} />
       <PermissionChanges label="移除权限" permissions={removed} />
-      {!added.length && !removed.length && <Text type="secondary">两个角色的权限配置相同</Text>}
-      {to === 'USER' && <span className={styles.attention}>降为普通用户后，该账号的自定义角色也会移除</span>}
+      {!added.length && !removed.length && <Text type="secondary">权限没有变化</Text>}
+      {!customRoles && <Text type="secondary">仅比较内置角色，{to === 'USER' ? '降级将移除自定义角色' : '升级将保留自定义角色'}</Text>}
+      {!!customRoles?.length && (
+        <span className={styles.attention}>
+          {to === 'USER' ? '将移除自定义角色' : '将保留并计入自定义角色权限'}　{customRoles.join('、')}
+        </span>
+      )}
       {roles[to].includes(PERMISSIONS.TEMP_GRANT) && !roles[from].includes(PERMISSIONS.TEMP_GRANT) && (
         <span className={styles.attention}>该账号将能把其他用户临时提升为管理员</span>
       )}
@@ -213,12 +220,12 @@ export default function ApprovalsContent() {
     }
   };
 
-  const decide = async (id: number) => {
-    if (!canApprove || deciding || !decision || expanded !== id) return;
+  const decide = async ({ id, approval }: ChangeRequestItem) => {
+    if (!canApprove || deciding || !decision || expanded !== id || (decision === 'approve' && !approval)) return;
     setDeciding(true);
     try {
       const res = await request<boolean>(`/api/change-requests/${id}/decision`, {
-        method: 'POST', data: { decision },
+        method: 'POST', data: { decision, approvalVersion: decision === 'approve' ? approval?.version : undefined },
       });
       message.success(res.message);
       refresh();
@@ -259,7 +266,9 @@ export default function ApprovalsContent() {
           </>
         )}
         <div className={styles.line}><span>变更理由</span><span className={styles.reason}>{r.reason || '未填写'}</span></div>
-        {pending && <Impact roles={roles} from={r.fromRole} to={r.toRole} />}
+        {pending && (canApprove && !r.approval
+          ? <Text type="secondary">账号或角色信息已变化，请刷新后核对</Text>
+          : <Impact roles={r.approval?.roles ?? roles} customRoles={r.approval?.customRoles} from={r.fromRole} to={r.toRole} />)}
         {risks.map((risk) => (
           <Text type="secondary" key={risk.text}>申请时提示　{risk.text}</Text>
         ))}
@@ -277,7 +286,7 @@ export default function ApprovalsContent() {
                 : `驳回后不会修改 ${r.targetUsername} 的当前角色。`}</span>
               <Space wrap>
                 <Button autoFocus disabled={deciding} onClick={() => setDecision(undefined)}>返回核对</Button>
-                <Button type="primary" danger={decision === 'reject'} loading={deciding} onClick={() => decide(r.id)}>
+                <Button type="primary" danger={decision === 'reject'} loading={deciding} onClick={() => decide(r)}>
                   {decision === 'approve' ? `批准改为${roleLabel(r.toRole)}` : '确认驳回申请'}
                 </Button>
               </Space>
@@ -285,7 +294,7 @@ export default function ApprovalsContent() {
           ) : (
             <div className={styles.actions}>
               <Button onClick={() => setDecision('reject')}>驳回申请</Button>
-              {roles[r.fromRole] && roles[r.toRole]
+              {r.approval
                 ? <Button type="primary" onClick={() => setDecision('approve')}>批准申请</Button>
                 : <Button onClick={refresh}>刷新角色权限</Button>}
             </div>

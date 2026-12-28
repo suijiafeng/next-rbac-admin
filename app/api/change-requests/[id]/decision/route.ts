@@ -5,6 +5,7 @@ import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
 import { writeAuditLog } from '@/lib/audit-log';
 import { roleLabel } from '@/lib/governance';
 import { resolveRoleFromNames } from '@/lib/user-role';
+import { approvalPreview, approvalRoleSelect } from '@/lib/role-approval';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +33,7 @@ export async function POST(request: Request, context: { params: { id: string } }
         }
         const user = await tx.user.findUnique({
           where: { id: cr.targetUserId },
-          select: { username: true, userRoles: { select: { role: { select: { name: true } } } } },
+          select: { username: true, userRoles: { select: { role: { select: approvalRoleSelect } } } },
         });
         if (!user) return apiError('目标用户已不存在', 404);
         if (user.username !== cr.targetUsername) return apiError('用户名已变更，请核对账号后重新申请', 409);
@@ -44,8 +45,12 @@ export async function POST(request: Request, context: { params: { id: string } }
         if (grant) return apiError('请先在临时授权页回收该用户的临时权限', 409);
         const current = resolveRoleFromNames(user.userRoles.map(({ role }) => role.name));
         if (current !== cr.fromRole) return apiError('用户角色已变化，请核对并重新申请', 409);
-        const role = await tx.role.findUnique({ where: { name: cr.toRole } });
+        const role = await tx.role.findUnique({ where: { name: cr.toRole }, select: approvalRoleSelect });
         if (!role) return apiError('目标角色已不存在', 409);
+        const preview = approvalPreview(cr, user, role);
+        if (!preview || body.approvalVersion !== preview.version) {
+          return apiError('角色或权限已变化，请刷新后重新核对', 409);
+        }
         roleId = role.id;
       }
 

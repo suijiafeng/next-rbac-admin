@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
-import { accessRoleSelect, configuredPermissions } from '@/lib/permission-map';
+import { configuredPermissions } from '@/lib/permission-map';
+import { approvalPreview, approvalRoleSelect } from '@/lib/role-approval';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS, Role } from '@/constants/permission';
 import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
@@ -38,11 +39,23 @@ export async function GET(request: Request) {
     const [list, total, roles] = await Promise.all([
       prisma.changeRequest.findMany({ where, orderBy: { id: 'desc' }, skip, take }),
       prisma.changeRequest.count({ where }),
-      prisma.role.findMany({ where: { name: { in: [Role.USER, Role.ADMIN] } }, select: accessRoleSelect }),
+      prisma.role.findMany({ where: { name: { in: [Role.USER, Role.ADMIN] } }, select: approvalRoleSelect }),
     ]);
 
     const rolePermissions = Object.fromEntries(roles.map(r => [r.name, configuredPermissions(r)]));
-    return apiSuccess({ list, total, page, pageSize, canApprove, rolePermissions });
+    const pendingIds = canApprove ? list.filter(r => r.status === 'PENDING').map(r => r.targetUserId) : [];
+    const users = pendingIds.length ? await prisma.user.findMany({
+      where: { id: { in: pendingIds } },
+      select: { id: true, username: true, userRoles: { select: { role: { select: approvalRoleSelect } } } },
+    }) : [];
+    const accounts = new Map(users.map(user => [user.id, user]));
+    const requests = list.map(change => {
+      const user = accounts.get(change.targetUserId);
+      const target = roles.find(r => r.name === change.toRole);
+      if (!user || !target || change.status !== 'PENDING') return change;
+      return { ...change, approval: approvalPreview(change, user, target) };
+    });
+    return apiSuccess({ list: requests, total, page, pageSize, canApprove, rolePermissions });
   } catch (error) {
     return handleApiError(error, '获取变更请求失败', 'GET /api/change-requests error');
   }

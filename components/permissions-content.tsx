@@ -107,7 +107,7 @@ const RoleCard = ({
         <span className={styles.roleName}>{role.name}</span>
         {role.description && <span>{role.description}</span>}
         <span className={styles.mutedText}>
-          {system ? '系统角色' : '自定义'} · {permissionSummary(role)} · {role.userCount} 名成员
+          {system ? '系统角色' : '自定义'} · {permissionSummary(role)} · 关联 {role.userCount} 人
           {dirty && <span className={styles.pending}> · 未保存</span>}
         </span>
       </button>
@@ -386,7 +386,7 @@ const PermissionsContent = () => {
                 <span>{selectedRole ? `${selectedRole.name} 的权限` : '权限配置'}</span>
                 {selectedRole && (
                   <span className={styles.scope}>
-                    {selectedRole.userCount} 名成员 · {permissionSummary(selectedRole)}
+                    关联 {selectedRole.userCount} 人 · {permissionSummary(selectedRole)}
                     {hasChanges && ` → 保存后 ${assigned.size + added.length - removed.length} 项`}
                   </span>
                 )}
@@ -456,7 +456,7 @@ const PermissionsContent = () => {
                 {hasChanges && (
                   <div className={styles.footerActions}>
                     <div className={styles.summary} aria-live="polite">
-                      <div>{selectedRole.name} · 保存后应用于 {selectedRole.userCount} 名成员</div>
+                      <div>{selectedRole.name} · 关联 {selectedRole.userCount} 人，实际权限以当前生效的角色为准</div>
                       {!!added.length && <div>新增 {added.length} 项　{added.map(p => p.name).join('、')}</div>}
                       {!!removed.length && <div>移除 {removed.length} 项　{removed.map(p => p.name).join('、')}</div>}
                     </div>

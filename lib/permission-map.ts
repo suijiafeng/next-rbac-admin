@@ -1,5 +1,6 @@
 import { PERMISSIONS, ROLE_PERMISSION_MAP } from '@/constants/permission';
 import type { PermissionValue } from '@/constants/permission';
+import { resolveRoleFromNames } from '@/lib/user-role';
 
 export type Role = 'USER' | 'ADMIN' | 'SUPER_ADMIN';
 
@@ -46,4 +47,14 @@ export function configuredPermissions(role: StoredRole): PermissionValue[] {
   return role.rolePermissions
     .map(({ permission }) => permission.code)
     .filter((code): code is PermissionValue => canAssignPermission(role.name, code));
+}
+
+// 审批预览和实际鉴权共用角色合并规则。显式绑定 USER 时不恢复遗留自定义权限。
+export function accessForRoles(roles: StoredRole[]) {
+  const builtin = ['SUPER_ADMIN', 'ADMIN', 'USER'];
+  const names = roles.map(r => r.name);
+  const role = resolveRoleFromNames(names.filter(name => builtin.includes(name)));
+  const explicitUser = names.includes('USER');
+  const selected = roles.filter(r => r.name === role || (!explicitUser && !builtin.includes(r.name.toUpperCase())));
+  return { role, permissions: new Set(selected.flatMap(configuredPermissions)) };
 }

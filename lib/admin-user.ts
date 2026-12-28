@@ -2,8 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { PERMISSIONS } from '@/constants/permission';
 import { getAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { accessRoleSelect, configuredPermissions, type StoredRole } from '@/lib/permission-map';
-import { resolveRoleFromNames } from '@/lib/user-role';
+import { accessRoleSelect, accessForRoles, type StoredRole } from '@/lib/permission-map';
 import { isConditionSatisfiedNow } from '@/lib/governance';
 
 /** 一条仍标记为 ACTIVE 的临时授权（读取时再判断是否真正生效）。 */
@@ -67,13 +66,8 @@ export async function resolveUserAccess(
     });
     const roles = assignments.map(({ role }) => role);
     const active = effectiveRoleNames(roles.map(r => r.name), grants);
-    const role = resolveRoleFromNames(active.filter(name => ['SUPER_ADMIN', 'ADMIN', 'USER'].includes(name)));
-    // 旧库降级时可能留下自定义角色。明确绑定 USER 后只取当前内置角色，临时提升时也不恢复遗留权限。
-    const explicitUser = active.includes('USER');
-    const selected = roles.filter(r => active.includes(r.name) &&
-      (r.name === role || (!explicitUser && !['SUPER_ADMIN', 'ADMIN', 'USER'].includes(r.name.toUpperCase()))));
+    const { role, permissions } = accessForRoles(roles.filter(r => active.includes(r.name)));
     const temporaryAdmin = role === 'ADMIN' && grants.some(g => g.grantedRole.toUpperCase() === 'ADMIN');
-    const permissions = new Set(selected.flatMap(configuredPermissions));
     if (temporaryAdmin) permissions.delete(PERMISSIONS.TEMP_GRANT);
     return { role, permissions: Array.from(permissions), temporaryAdmin };
   } catch (error) {

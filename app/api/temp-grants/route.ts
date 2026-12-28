@@ -6,7 +6,7 @@ import { parsePagination } from '@/lib/pagination';
 import { resolveRoleFromNames } from '@/lib/user-role';
 import { writeAuditLog } from '@/lib/audit-log';
 import { expireDueGrants } from '@/lib/temp-grant';
-import { roleLabel, BUSINESS_HOURS } from '@/lib/governance';
+import { roleLabel, BUSINESS_HOURS, isConditionSatisfiedNow } from '@/lib/governance';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +28,20 @@ export async function GET(request: Request) {
       prisma.tempGrant.count(),
     ]);
 
-    return apiSuccess({ list, total, page, pageSize });
+    const now = new Date();
+    const nowMs = now.getTime();
+    const nextHour = new Date(now).setMinutes(60, 0, 0);
+    let refreshAt = Infinity;
+    const grants = list.map(grant => {
+      const expiry = grant.expiresAt.getTime();
+      const active = grant.status === 'ACTIVE' && expiry >= nowMs;
+      if (active) refreshAt = Math.min(refreshAt, expiry + 1, grant.condition ? nextHour : Infinity);
+      return { ...grant, effective: active && isConditionSatisfiedNow(grant.condition, now) };
+    });
+    return apiSuccess({
+      list: grants, total, page, pageSize, serverTime: nowMs,
+      refreshAfter: Number.isFinite(refreshAt) ? refreshAt - nowMs : null,
+    });
   } catch (error) {
     return handleApiError(error, '获取临时授权失败', 'GET /api/temp-grants error');
   }
