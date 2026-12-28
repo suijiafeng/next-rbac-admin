@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Card,
   DatePicker,
   Input,
   Modal,
   Select,
+  Skeleton,
   Space,
   Table,
   Tooltip,
@@ -15,13 +17,29 @@ import {
   message,
 } from 'antd';
 import {
+  ArrowRightOutlined,
   DownloadOutlined,
   ReloadOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { request } from '@/lib/request';
-import { formatDateTime } from '@/lib/format';
+import { formatDateStampInZone, formatDateTime } from '@/lib/format';
+import { roleLabel } from '@/lib/governance';
+import {
+  AUDIT_ACTION_META,
+  AUDIT_RISK_LABELS,
+  AUDIT_RISK_SCORES,
+  AUDIT_TARGET_TYPE_META,
+  AUDIT_TIME_ZONE,
+  getActionLabel,
+  getActionRisk,
+  getTargetTypeLabel,
+  parseAuditDetail,
+  type AuditRiskLevel,
+  type AuditTargetType,
+} from '@/lib/audit-meta';
 import type { PageResponse } from '@/types/request';
 import styles from '@/components/notifications-content.module.css';
 
@@ -39,270 +57,281 @@ interface AuditLogItem {
   createdAt: string;
 }
 
-const ACTION_LABELS: Record<string, { label: string }> = {
-  'user.create': { label: '新增用户' },
-  'user.update': { label: '编辑用户' },
-  'role.permissions': { label: '调整角色权限' },
-  'role.create': { label: '创建角色' },
-  'role.update': { label: '编辑角色' },
-  'role.delete': { label: '删除角色' },
-  'user.delete': { label: '删除用户' },
-  'role.grant_admin': { label: '授予管理员' },
-  'role.revoke_admin': { label: '撤销管理员' },
-  'user.suspend': { label: '暂停用户' },
-  'user.unsuspend': { label: '启用用户' },
-  'user.reset_password': { label: '重置密码' },
-  'user.password_change': { label: '修改密码' },
-  'settings.update': { label: '修改设置' },
-  'user.login': { label: '用户登录' },
-  'change.submit': { label: '发起变更' },
-  'change.approve': { label: '审批通过' },
-  'change.reject': { label: '审批驳回' },
-  'temp.grant': { label: '临时授权' },
-  'temp.revoke': { label: '回收授权' },
-  'temp.expire': { label: '到期回收' },
-  'exam.submit': { label: '提交试卷审批' },
-  'exam.withdraw': { label: '撤回试卷' },
-  'exam.approve': { label: '试卷通过' },
-  'exam.reject': { label: '试卷驳回' },
-  'goods.submit': { label: '提交货品' },
-  'goods.approve': { label: '货品审核通过' },
-  'goods.reject': { label: '货品审核驳回' },
-  'goods.shelf': { label: '调整货品上架状态' },
+interface RiskSummary {
+  high: number;
+  medium: number;
+  low: number;
+}
+
+interface AuditFiltersState {
+  action: string;
+  targetType: AuditTargetType | '';
+  riskLevel: AuditRiskLevel | '';
+  actorUsername: string;
+  keyword: string;
+  dateRange: [string, string] | null;
+}
+
+const EMPTY_FILTERS: AuditFiltersState = {
+  action: '',
+  targetType: '',
+  riskLevel: '',
+  actorUsername: '',
+  keyword: '',
+  dateRange: null,
 };
 
-const TARGET_TYPE_LABELS: Record<string, { label: string }> = {
-  user: { label: '用户' },
-  role: { label: '角色' },
-  settings: { label: '系统设置' },
-  exam: { label: '试卷' },
-  goods: { label: '货品' },
-};
-
-const ACTION_RISK: Record<string, { label: string }> = {
-  'user.delete': { label: '高' },
-  'user.update': { label: '低' },
-  'role.permissions': { label: '高' },
-  'role.create': { label: '中' },
-  'role.update': { label: '低' },
-  'role.delete': { label: '高' },
-  'role.grant_admin': { label: '高' },
-  'role.revoke_admin': { label: '中' },
-  'user.suspend': { label: '中' },
-  'user.reset_password': { label: '中' },
-  'settings.update': { label: '中' },
-  'user.create': { label: '低' },
-  'user.unsuspend': { label: '低' },
-  'user.password_change': { label: '低' },
-  'user.login': { label: '低' },
-  'change.submit': { label: '低' },
-  'change.approve': { label: '中' },
-  'change.reject': { label: '低' },
-  'temp.grant': { label: '中' },
-  'temp.revoke': { label: '低' },
-  'temp.expire': { label: '低' },
-  'exam.submit': { label: '中' },
-  'exam.withdraw': { label: '低' },
-  'exam.approve': { label: '中' },
-  'exam.reject': { label: '中' },
-};
-
-const RISK_SCORE: Record<string, number> = {
-  高: 100,
-  中: 60,
-  低: 20,
-  未知: 0,
-};
+const EMPTY_RISK_SUMMARY: RiskSummary = { high: 0, medium: 0, low: 0 };
 
 const PAGE_SIZE = 20;
 
-function formatDetail(detail: string | null): string {
-  if (!detail) return '';
-  try {
-    return JSON.stringify(JSON.parse(detail), null, 2);
-  } catch {
-    return detail;
-  }
-}
+const ACTION_OPTIONS = Object.entries(AUDIT_ACTION_META).map(([value, meta]) => ({
+  value,
+  label: meta.label,
+}));
 
-function detailSummary(detail: string | null): string {
-  if (!detail) return '-';
-  try {
-    const parsed = JSON.parse(detail) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const entries = Object.entries(parsed as Record<string, unknown>).slice(0, 3);
-      if (entries.length === 0) return '空详情';
-      return entries
-        .map(([k, v]) => `${k}: ${v == null ? '-' : String(v)}`)
-        .join(' · ');
-    }
-    if (Array.isArray(parsed)) return `数组数据(${parsed.length})`;
-    return String(parsed);
-  } catch {
-    return detail;
-  }
-}
+const TARGET_TYPE_OPTIONS = Object.entries(AUDIT_TARGET_TYPE_META).map(([value, meta]) => ({
+  value,
+  label: meta.label,
+}));
 
-function getRiskMeta(action: string): { label: string } {
-  return ACTION_RISK[action] ?? { label: '未知' };
+const RISK_OPTIONS: Array<{ value: AuditRiskLevel; label: string }> = [
+  { value: 'high', label: '高风险' },
+  { value: 'medium', label: '中风险' },
+  { value: 'low', label: '低风险' },
+];
+
+function buildFilterQuery(filters: AuditFiltersState) {
+  return {
+    action: filters.action,
+    targetType: filters.targetType,
+    riskLevel: filters.riskLevel,
+    actorUsername: filters.actorUsername.trim(),
+    keyword: filters.keyword.trim(),
+    startDate: filters.dateRange?.[0] ?? '',
+    endDate: filters.dateRange?.[1] ?? '',
+  };
 }
 
 export default function AuditLogsContent() {
   const [list, setList] = useState<AuditLogItem[]>([]);
-  const [riskOrder, setRiskOrder] = useState<'ascend' | 'descend' | null>('descend');
+  const [riskSummary, setRiskSummary] = useState<RiskSummary>(EMPTY_RISK_SUMMARY);
+  const [riskOrder, setRiskOrder] = useState<'ascend' | 'descend' | null>(null);
   const rows = useMemo(() => {
     if (!riskOrder) return list;
-    const score = (entry: AuditLogItem) => RISK_SCORE[getRiskMeta(entry.action).label];
+    const score = (entry: AuditLogItem) => AUDIT_RISK_SCORES[getActionRisk(entry.action)];
     const direction = riskOrder === 'ascend' ? 1 : -1;
     return [...list].sort((a, b) => direction * (score(a) - score(b)));
   }, [list, riskOrder]);
-  const [loading, setLoading] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
 
-  const [actionFilter, setActionFilter] = useState('');
-  const [actorFilter, setActorFilter] = useState('');
-  const [dateRange, setDateRange] = useState<[string, string] | null>(null);
+  // 已生效筛选条件（分页、刷新、导出严格以此为准）与输入框草稿解耦
+  const [appliedFilters, setAppliedFilters] = useState<AuditFiltersState>(EMPTY_FILTERS);
+  const [draftKeyword, setDraftKeyword] = useState('');
+  const [draftActor, setDraftActor] = useState('');
 
   const activeLoad = useRef<AbortController>();
   const [detail, setDetail] = useState<AuditLogItem | null>(null);
 
   const load = useCallback(
-    async (
-      p = 1,
-      size = pageSize,
-      action = actionFilter,
-      actor = actorFilter,
-      range = dateRange,
-    ) => {
+    async (p: number, size: number, nextFilters: AuditFiltersState) => {
       activeLoad.current?.abort();
       const controller = new AbortController();
       activeLoad.current = controller;
       setLoading(true);
+      setLoadError('');
       try {
-        const res = await request<PageResponse<AuditLogItem>>('/api/admin/audit-logs', {
-          signal: controller.signal,
-          params: {
-            page: p,
-            pageSize: size,
-            action,
-            actorUsername: actor,
-            startDate: range?.[0] ?? '',
-            endDate: range?.[1] ?? '',
+        const res = await request<PageResponse<AuditLogItem> & { riskSummary?: RiskSummary }>(
+          '/api/admin/audit-logs',
+          {
+            signal: controller.signal,
+            params: {
+              page: p,
+              pageSize: size,
+              ...buildFilterQuery(nextFilters),
+            },
           },
-        });
+        );
         if (controller.signal.aborted) return;
+
+        if (res.data.list.length === 0 && p > 1 && res.data.total > 0) {
+          const lastValidPage = Math.max(1, Math.ceil(res.data.total / size));
+          if (lastValidPage !== p) {
+            void load(lastValidPage, size, nextFilters);
+            return;
+          }
+        }
+
         setList(res.data.list);
         setTotal(res.data.total);
+        setRiskSummary(res.data.riskSummary ?? EMPTY_RISK_SUMMARY);
         setPage(p);
         setPageSize(size);
       } catch (error) {
         if (controller.signal.aborted) return;
+        const text = error instanceof Error ? error.message : '获取审计日志失败';
         setList([]);
         setTotal(0);
-        message.error(error instanceof Error ? error.message : '获取审计日志失败');
+        setRiskSummary(EMPTY_RISK_SUMMARY);
+        setLoadError(text);
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setHasLoaded(true);
+        }
       }
     },
-    [actionFilter, actorFilter, dateRange, pageSize],
+    [],
   );
 
   useEffect(() => {
-    void load();
+    void load(1, PAGE_SIZE, EMPTY_FILTERS);
     return () => activeLoad.current?.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
+
+  const applyFilterPatch = (patch: Partial<AuditFiltersState>) => {
+    const next = { ...appliedFilters, ...patch };
+    setAppliedFilters(next);
+    void load(1, pageSize, next);
+  };
+
+  const handleQuerySubmit = () => {
+    const next: AuditFiltersState = {
+      ...appliedFilters,
+      keyword: draftKeyword.trim(),
+      actorUsername: draftActor.trim(),
+    };
+    setAppliedFilters(next);
+    void load(1, pageSize, next);
+  };
 
   const handleReset = () => {
-    setActionFilter('');
-    setActorFilter('');
-    setDateRange(null);
-    load(1, pageSize, '', '', null);
+    setDraftKeyword('');
+    setDraftActor('');
+    setAppliedFilters(EMPTY_FILTERS);
+    setRiskOrder(null);
+    void load(1, pageSize, EMPTY_FILTERS);
   };
 
-  const handleExport = () => {
-    if (list.length === 0) {
-      message.info('暂无数据');
+  const handleExport = async () => {
+    if (exporting || total === 0) {
+      if (total === 0) message.info('当前筛选条件下暂无可导出的日志');
       return;
     }
-    const headers = ['ID', '时间', '操作人', '动作', '风险', '对象类型', '对象', '摘要', '详情'];
-    const escape = (v: unknown) => {
-      const raw = v == null ? '' : String(v);
-      // 用文本格式导出可能被电子表格识别为公式的内容。
-      const s = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
-      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const lines = [
-      headers.join(','),
-      ...rows.map((r) =>
-        [
-          r.id,
-          formatDateTime(r.createdAt),
-          r.actorUsername,
-          ACTION_LABELS[r.action]?.label ?? r.action,
-          getRiskMeta(r.action).label,
-          r.targetType,
-          r.targetLabel ?? r.targetId ?? '',
-          detailSummary(r.detail),
-          r.detail ?? '',
-        ]
-          .map(escape)
-          .join(','),
-      ),
-    ];
-    const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    message.success(`已导出 ${list.length} 条`);
+    setExporting(true);
+    try {
+      const searchParams = new URLSearchParams();
+      for (const [key, value] of Object.entries(buildFilterQuery(appliedFilters))) {
+        if (value) searchParams.set(key, value);
+      }
+      const query = searchParams.toString();
+      const response = await fetch(`/api/admin/audit-logs/export${query ? `?${query}` : ''}`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.message || '导出审计日志失败');
+      }
+
+      const exportedCount = Number(response.headers.get('X-Export-Count') || '0');
+      const totalMatched = Number(response.headers.get('X-Export-Total') || String(exportedCount));
+      const truncated = response.headers.get('X-Export-Truncated') === 'true';
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `audit-logs-${formatDateStampInZone(new Date(), AUDIT_TIME_ZONE)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      if (truncated) {
+        message.warning(`已导出前 ${exportedCount} 条（共匹配 ${totalMatched} 条，请缩小时间或条件范围导出全量）`);
+      } else {
+        message.success(`已导出 ${exportedCount} 条审计日志`);
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '导出审计日志失败');
+    } finally {
+      setExporting(false);
+    }
   };
+
+  const summaryTotal = riskSummary.high + riskSummary.medium + riskSummary.low;
+
+  const parsedDetail = useMemo(
+    () => (detail ? parseAuditDetail(detail.action, detail.detail) : null),
+    [detail],
+  );
 
   const columns: ColumnsType<AuditLogItem> = [
     {
-      title: '操作人', dataIndex: 'actorUsername', width: 156,
+      title: '操作人',
+      dataIndex: 'actorUsername',
+      width: 118,
+      ellipsis: true,
       render: (name: string, row) => (
-        <span>{name || '系统'} {row.actorId && <Text type="secondary">#{row.actorId}</Text>}</span>
+        <span>
+          {name || '系统'} {row.actorId && <Text type="secondary">#{row.actorId}</Text>}
+        </span>
       ),
     },
     {
-      title: '动作', dataIndex: 'action', width: 156,
-      render: (action: string) => ACTION_LABELS[action]?.label ?? action,
+      title: '动作',
+      dataIndex: 'action',
+      width: 114,
+      render: (action: string) => getActionLabel(action),
     },
     {
-      title: '风险', key: 'risk', dataIndex: 'action', width: 92,
+      title: '风险',
+      key: 'risk',
+      dataIndex: 'action',
+      width: 72,
       render: (action: string) => {
-        const { label } = getRiskMeta(action);
-        return <Text type={label === '高' ? 'danger' : 'secondary'}>{label}</Text>;
+        const risk = getActionRisk(action);
+        const label = AUDIT_RISK_LABELS[risk];
+        if (risk === 'high') return <span className={styles.riskHigh}>{label}</span>;
+        if (risk === 'medium') return <span className={styles.riskMedium}>{label}</span>;
+        return <Text type="secondary">{label}</Text>;
       },
       sorter: true,
       sortOrder: riskOrder,
       showSorterTooltip: { title: '按本页风险排序' },
     },
     {
-      title: '对象类型', dataIndex: 'targetType', width: 104,
-      render: (type: string) => TARGET_TYPE_LABELS[type]?.label ?? type,
+      title: '对象类型',
+      dataIndex: 'targetType',
+      width: 86,
+      render: (type: string) => getTargetTypeLabel(type),
     },
     {
-      title: '对象', key: 'target', width: 160, ellipsis: true,
+      title: '对象',
+      key: 'target',
+      width: 148,
+      ellipsis: true,
       render: (_, row) => row.targetLabel || row.targetId || '—',
     },
     {
       title: '时间',
       dataIndex: 'createdAt',
-      width: 170,
+      width: 156,
       render: (v: string) => formatDateTime(v),
     },
     {
       title: '摘要',
       dataIndex: 'detail',
-      width: 280,
-      render: (detail: string | null) => {
-        const summary = detailSummary(detail);
+      width: 248,
+      ellipsis: true,
+      render: (raw: string | null, row) => {
+        const summary = parseAuditDetail(row.action, raw).summary;
         return (
           <Tooltip title={summary === '-' ? undefined : summary}>
             <Text ellipsis className={styles.summaryText}>
@@ -315,14 +344,22 @@ export default function AuditLogsContent() {
     {
       title: '详情',
       key: 'view',
-      width: 110,
+      width: 84,
+      fixed: 'right',
       render: (_v, row) =>
         row.detail ? (
-          <Button type="link" size="small" onClick={(event) => { event.stopPropagation(); setDetail(row); }}>
+          <Button
+            type="link"
+            size="small"
+            onClick={(event) => {
+              event.stopPropagation();
+              setDetail(row);
+            }}
+          >
             查看详情
           </Button>
         ) : (
-          <Text type="secondary">-</Text>
+          <Text type="secondary">—</Text>
         ),
     },
   ];
@@ -334,12 +371,17 @@ export default function AuditLogsContent() {
         title="审计日志"
         extra={
           <Space>
-            <Button icon={<DownloadOutlined />} onClick={handleExport} disabled={loading || !list.length}>
-              导出本页 CSV
+            <Button
+              icon={<DownloadOutlined />}
+              onClick={handleExport}
+              loading={exporting}
+              disabled={loading || total === 0}
+            >
+              导出筛选 CSV
             </Button>
             <Button
               icon={<ReloadOutlined />}
-              onClick={() => load(page, pageSize, actionFilter, actorFilter, dateRange)}
+              onClick={() => void load(page, pageSize, appliedFilters)}
               loading={loading}
             >
               刷新
@@ -347,78 +389,197 @@ export default function AuditLogsContent() {
           </Space>
         }
       >
-        <div className={styles.filterRow}>
-          <Select
-            allowClear
-            placeholder="按动作筛选"
-            style={{ width: 180 }}
-            value={actionFilter || undefined}
-            onChange={(v) => {
-              const next = v || '';
-              setActionFilter(next);
-              load(1, pageSize, next, actorFilter, dateRange);
-            }}
-            options={Object.entries(ACTION_LABELS).map(([value, meta]) => ({
-              value,
-              label: meta.label,
-            }))}
-          />
-          <Input
-            allowClear
-            placeholder="操作人用户名"
-            style={{ width: 160 }}
-            value={actorFilter}
-            onChange={(e) => setActorFilter(e.target.value)}
-            onPressEnter={() => load(1, pageSize, actionFilter, actorFilter, dateRange)}
-          />
-          <DatePicker.RangePicker
-            className={styles.filterControlDate}
-            value={dateRange ? [dayjs(dateRange[0]), dayjs(dateRange[1])] : null}
-            format="YYYY-MM-DD"
-            placeholder={['开始日期', '结束日期']}
-            onChange={(_, strings) => {
-              const range =
-                strings[0] && strings[1] ? ([strings[0], strings[1]] as [string, string]) : null;
-              setDateRange(range);
-              load(1, pageSize, actionFilter, actorFilter, range);
-            }}
-          />
-          <Button
-            type="primary"
-            onClick={() => load(1, pageSize, actionFilter, actorFilter, dateRange)}
-            loading={loading}
-          >
-            查询
-          </Button>
-          <Button onClick={handleReset}>重置</Button>
-        </div>
+        {!hasLoaded && loading ? (
+          <div>
+            <div className={styles.riskStrip} aria-busy="true" aria-label="正在加载审计日志">
+              {[0, 1, 2, 3].map((idx) => (
+                <Skeleton.Button key={idx} active size="small" style={{ width: 96, height: 32 }} />
+              ))}
+            </div>
+            <div className={styles.filterRow}>
+              <Skeleton.Input active size="default" style={{ width: 184 }} />
+              <Skeleton.Input active size="default" style={{ width: 108 }} />
+              <Skeleton.Input active size="default" style={{ width: 144 }} />
+              <Skeleton.Input active size="default" style={{ width: 216 }} />
+              <Skeleton.Button active size="default" style={{ width: 64 }} />
+            </div>
+            <div className={styles.skeletonTable}>
+              {[0, 1, 2, 3, 4, 5].map((row) => (
+                <div key={row} className={styles.skeletonRow}>
+                  <Skeleton.Input active size="small" block />
+                  <Skeleton.Input active size="small" block />
+                  <Skeleton.Input active size="small" block />
+                  <Skeleton.Input active size="small" block />
+                  <Skeleton.Input active size="small" block />
+                  <Skeleton.Input active size="small" block />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className={styles.riskStrip} role="group" aria-label="按风险等级快速筛选">
+              <button
+                type="button"
+                className={`${styles.riskChip} ${appliedFilters.riskLevel === '' ? styles.riskChipActive : ''}`}
+                aria-pressed={appliedFilters.riskLevel === ''}
+                disabled={loading}
+                onClick={() => applyFilterPatch({ riskLevel: '' })}
+              >
+                <span>全部风险</span>
+                <span className={styles.riskCount}>{summaryTotal}</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.riskChip} ${appliedFilters.riskLevel === 'high' ? styles.riskChipActive : ''}`}
+                aria-pressed={appliedFilters.riskLevel === 'high'}
+                disabled={loading}
+                onClick={() => applyFilterPatch({ riskLevel: appliedFilters.riskLevel === 'high' ? '' : 'high' })}
+              >
+                <span className={styles.riskHigh}>高风险</span>
+                <span className={`${styles.riskCount} ${styles.riskHigh}`}>{riskSummary.high}</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.riskChip} ${appliedFilters.riskLevel === 'medium' ? styles.riskChipActive : ''}`}
+                aria-pressed={appliedFilters.riskLevel === 'medium'}
+                disabled={loading}
+                onClick={() => applyFilterPatch({ riskLevel: appliedFilters.riskLevel === 'medium' ? '' : 'medium' })}
+              >
+                <span className={styles.riskMedium}>中风险</span>
+                <span className={styles.riskCount}>{riskSummary.medium}</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.riskChip} ${appliedFilters.riskLevel === 'low' ? styles.riskChipActive : ''}`}
+                aria-pressed={appliedFilters.riskLevel === 'low'}
+                disabled={loading}
+                onClick={() => applyFilterPatch({ riskLevel: appliedFilters.riskLevel === 'low' ? '' : 'low' })}
+              >
+                <span>低风险</span>
+                <span className={styles.riskCount}>{riskSummary.low}</span>
+              </button>
+            </div>
 
-        <Table
-          rowKey="id"
-          size="middle"
-          loading={loading}
-          dataSource={rows}
-          onChange={(_, __, sort, extra) => {
-            if (extra.action === 'sort' && !Array.isArray(sort)) setRiskOrder(sort.order ?? null);
-          }}
-          columns={columns}
-          scroll={{ x: 1240 }}
-          onRow={(record) => record.detail ? {
-            className: styles.clickable,
-            onClick: () => {
-              if (!window.getSelection()?.toString()) setDetail(record);
-            },
-          } : {}}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            pageSizeOptions: ['20', '50', '100'],
-            showTotal: (t) => `共 ${t} 条`,
-            onChange: (p, s) => load(p, s, actionFilter, actorFilter, dateRange),
-          }}
-        />
+            <div className={styles.filterRow}>
+              <Input
+                allowClear
+                prefix={<SearchOutlined style={{ color: 'var(--text-tertiary)' }} />}
+                placeholder="搜索对象 / 详情关键字"
+                className={styles.filterControlKeyword}
+                value={draftKeyword}
+                onChange={(e) => setDraftKeyword(e.target.value)}
+                onClear={() => {
+                  setDraftKeyword('');
+                  applyFilterPatch({ keyword: '' });
+                }}
+                onPressEnter={handleQuerySubmit}
+              />
+              <Select
+                allowClear
+                placeholder="对象类型"
+                style={{ width: 108 }}
+                value={appliedFilters.targetType || undefined}
+                onChange={(v) => applyFilterPatch({ targetType: (v || '') as AuditTargetType | '' })}
+                options={TARGET_TYPE_OPTIONS}
+              />
+              <Select
+                allowClear
+                placeholder="风险等级"
+                style={{ width: 104 }}
+                value={appliedFilters.riskLevel || undefined}
+                onChange={(v) => applyFilterPatch({ riskLevel: (v || '') as AuditRiskLevel | '' })}
+                options={RISK_OPTIONS}
+              />
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="按动作筛选"
+                style={{ width: 144 }}
+                value={appliedFilters.action || undefined}
+                onChange={(v) => applyFilterPatch({ action: v || '' })}
+                options={ACTION_OPTIONS}
+              />
+              <Input
+                allowClear
+                placeholder="操作人用户名"
+                className={styles.filterControlActor}
+                value={draftActor}
+                onChange={(e) => setDraftActor(e.target.value)}
+                onClear={() => {
+                  setDraftActor('');
+                  applyFilterPatch({ actorUsername: '' });
+                }}
+                onPressEnter={handleQuerySubmit}
+              />
+              <DatePicker.RangePicker
+                className={styles.filterControlDate}
+                value={appliedFilters.dateRange ? [dayjs(appliedFilters.dateRange[0]), dayjs(appliedFilters.dateRange[1])] : null}
+                format="YYYY-MM-DD"
+                placeholder={['开始日期', '结束日期']}
+                onChange={(_, strings) => {
+                  const range =
+                    strings[0] && strings[1] ? ([strings[0], strings[1]] as [string, string]) : null;
+                  applyFilterPatch({ dateRange: range });
+                }}
+              />
+              <span className={styles.filterActions}>
+                <Button
+                  type="primary"
+                  onClick={handleQuerySubmit}
+                  loading={loading}
+                >
+                  查询
+                </Button>
+                <Button onClick={handleReset} disabled={loading}>
+                  重置
+                </Button>
+              </span>
+            </div>
+
+            {loadError && (
+              <Alert
+                type="error"
+                className={styles.errorAlert}
+                message={loadError}
+                action={<Button size="small" onClick={() => void load(page, pageSize, appliedFilters)}>重新加载</Button>}
+              />
+            )}
+
+            <Table
+              rowKey="id"
+              size="middle"
+              loading={loading}
+              dataSource={rows}
+              locale={{ emptyText: loading ? '正在读取审计日志' : '当前条件下暂无审计记录' }}
+              onChange={(_, __, sort, extra) => {
+                if (extra.action === 'sort' && !Array.isArray(sort)) setRiskOrder(sort.order ?? null);
+              }}
+              columns={columns}
+              scroll={{ x: 1026 }}
+              onRow={(record) =>
+                record.detail
+                  ? {
+                      className: styles.clickable,
+                      onClick: () => {
+                        if (!window.getSelection()?.toString()) setDetail(record);
+                      },
+                    }
+                  : {}
+              }
+              pagination={{
+                current: page,
+                pageSize,
+                total,
+                showSizeChanger: true,
+                pageSizeOptions: ['20', '50', '100'],
+                showTotal: (t) => `共 ${t} 条`,
+                onChange: (p, s) => void load(p, s, appliedFilters),
+              }}
+            />
+          </>
+        )}
       </Card>
 
       <Modal
@@ -426,30 +587,191 @@ export default function AuditLogsContent() {
         open={!!detail}
         onCancel={() => setDetail(null)}
         footer={null}
-        width={560}
+        width={640}
+        centered
+        styles={{ body: { maxHeight: 'calc(100vh - 140px)', overflowY: 'auto' } }}
+        destroyOnHidden
       >
-        {detail && (
+        {detail && parsedDetail && (
           <div>
-            <p style={{ margin: '4px 0' }}>
-              <Text type="secondary">时间：</Text>
-              {formatDateTime(detail.createdAt)}
-            </p>
-            <p style={{ margin: '4px 0' }}>
-              <Text type="secondary">操作人：</Text>
-              {detail.actorUsername}
-            </p>
-            <p style={{ margin: '4px 0' }}>
-              <Text type="secondary">动作：</Text>
-              {ACTION_LABELS[detail.action]?.label ?? detail.action}
-            </p>
-            <p style={{ margin: '4px 0' }}>
-              <Text type="secondary">对象：</Text>
-              {detail.targetLabel || detail.targetId || '-'}
-            </p>
-            {detail.detail && (
-              <pre className={styles.detailBlock}>
-                {formatDetail(detail.detail)}
-              </pre>
+            <div className={styles.detailMeta}>
+              <div className={styles.detailMetaItem}>
+                <span className={styles.detailMetaLabel}>时间</span>
+                <span>{formatDateTime(detail.createdAt)}</span>
+              </div>
+              <div className={styles.detailMetaItem}>
+                <span className={styles.detailMetaLabel}>操作人</span>
+                <span>
+                  {detail.actorUsername || '系统'}
+                  {detail.actorId ? ` #${detail.actorId}` : ''}
+                </span>
+              </div>
+              <div className={styles.detailMetaItem}>
+                <span className={styles.detailMetaLabel}>动作与风险</span>
+                <span>
+                  {getActionLabel(detail.action)} ·{' '}
+                  <span
+                    className={
+                      getActionRisk(detail.action) === 'high'
+                        ? styles.riskHigh
+                        : getActionRisk(detail.action) === 'medium'
+                          ? styles.riskMedium
+                          : undefined
+                    }
+                  >
+                    {AUDIT_RISK_LABELS[getActionRisk(detail.action)]}风险
+                  </span>
+                </span>
+              </div>
+              <div className={styles.detailMetaItem}>
+                <span className={styles.detailMetaLabel}>对象</span>
+                <span>
+                  {getTargetTypeLabel(detail.targetType)} · {detail.targetLabel || detail.targetId || '—'}
+                </span>
+              </div>
+            </div>
+
+            {(parsedDetail.roleChange || parsedDetail.statusTransition || parsedDetail.permissionDiff) && (
+              <div className={styles.diffSection}>
+                <div className={styles.diffHeader}>
+                  <span>
+                    {parsedDetail.roleChange ? (
+                      <Space size={6}>
+                        <span>角色变更</span>
+                        <span>{roleLabel(parsedDetail.roleChange.from)}</span>
+                        <ArrowRightOutlined />
+                        <span>{roleLabel(parsedDetail.roleChange.to)}</span>
+                      </Space>
+                    ) : parsedDetail.statusTransition ? (
+                      <Space size={6}>
+                        <span>{parsedDetail.statusTransition.title}</span>
+                        <span>{parsedDetail.statusTransition.fromLabel}</span>
+                        <ArrowRightOutlined />
+                        <span>{parsedDetail.statusTransition.toLabel}</span>
+                      </Space>
+                    ) : (
+                      '权限变更明细'
+                    )}
+                  </span>
+                  <span className={styles.diffMetaGroup}>
+                    {parsedDetail.permissionDiff?.beforeCount !== undefined &&
+                      parsedDetail.permissionDiff?.afterCount !== undefined && (
+                        <span className={styles.diffMeta}>
+                          {parsedDetail.permissionDiff.beforeCount} 项 → {parsedDetail.permissionDiff.afterCount} 项
+                        </span>
+                      )}
+                    {parsedDetail.permissionDiff && parsedDetail.permissionDiff.added.length > 0 && (
+                      <span className={`${styles.deltaBadge} ${styles.deltaBadgeAdd}`}>
+                        +{parsedDetail.permissionDiff.added.length}
+                      </span>
+                    )}
+                    {parsedDetail.permissionDiff && parsedDetail.permissionDiff.removed.length > 0 && (
+                      <span className={`${styles.deltaBadge} ${styles.deltaBadgeRemove}`}>
+                        −{parsedDetail.permissionDiff.removed.length}
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                {parsedDetail.permissionDiff?.beforeCount !== undefined &&
+                  parsedDetail.permissionDiff?.afterCount !== undefined &&
+                  Math.max(parsedDetail.permissionDiff.beforeCount, parsedDetail.permissionDiff.afterCount) > 0 && (() => {
+                    const before = parsedDetail.permissionDiff.beforeCount;
+                    const after = parsedDetail.permissionDiff.afterCount;
+                    const max = Math.max(before, after, 1);
+                    return (
+                      <div className={styles.deltaVisual} aria-hidden="true">
+                        <div className={styles.deltaBarRow}>
+                          <span>变更前</span>
+                          <div className={styles.deltaBarTrack}>
+                            <div className={styles.deltaBarFillBefore} style={{ width: `${(before / max) * 100}%` }} />
+                          </div>
+                          <span className={styles.deltaBarValue}>{before}</span>
+                        </div>
+                        <div className={styles.deltaBarRow}>
+                          <span>变更后</span>
+                          <div className={styles.deltaBarTrack}>
+                            <div className={styles.deltaBarFillAfter} style={{ width: `${(after / max) * 100}%` }} />
+                          </div>
+                          <span className={styles.deltaBarValue}>{after}</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                {parsedDetail.roleChange?.customRoles && parsedDetail.roleChange.customRoles.length > 0 && (
+                  <div className={styles.diffMeta} style={{ marginBottom: 10 }}>
+                    自定义角色 · {parsedDetail.roleChange.customRoles.join('、')}
+                  </div>
+                )}
+
+                {parsedDetail.permissionDiff && (
+                  <>
+                    {parsedDetail.permissionDiff.added.length > 0 && (
+                      <div className={styles.diffGroup}>
+                        <div className={styles.diffGroupTitle}>
+                          <span className={styles.diffAdded}>新增权限</span>
+                          <span>{parsedDetail.permissionDiff.added.length} 项</span>
+                        </div>
+                        <ul className={styles.diffList}>
+                          {parsedDetail.permissionDiff.added.map((perm) => (
+                            <li key={perm.code} className={styles.diffItem}>
+                              <span className={`${styles.diffSign} ${styles.diffSignAdd}`} aria-hidden="true">+</span>
+                              <span className={styles.diffItemText}>
+                                <span>{perm.name}</span>
+                                <span className={styles.diffCode}>{perm.code}</span>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {parsedDetail.permissionDiff.removed.length > 0 && (
+                      <div className={styles.diffGroup}>
+                        <div className={styles.diffGroupTitle}>
+                          <span className={styles.diffRemoved}>移除权限</span>
+                          <span>{parsedDetail.permissionDiff.removed.length} 项</span>
+                        </div>
+                        <ul className={styles.diffList}>
+                          {parsedDetail.permissionDiff.removed.map((perm) => (
+                            <li key={perm.code} className={styles.diffItem}>
+                              <span className={`${styles.diffSign} ${styles.diffSignRemove}`} aria-hidden="true">−</span>
+                              <span className={styles.diffItemText}>
+                                <span>{perm.name}</span>
+                                <span className={styles.diffCode}>{perm.code}</span>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {parsedDetail.permissionDiff.added.length === 0 &&
+                      parsedDetail.permissionDiff.removed.length === 0 && (
+                        <Text type="secondary">权限项无变化</Text>
+                      )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {parsedDetail.fields.length > 0 && (
+              <div className={styles.fieldList}>
+                {parsedDetail.fields.map((item) => (
+                  <div key={`${item.label}-${item.value}`} className={styles.fieldRow}>
+                    <span className={styles.fieldLabel}>{item.label}</span>
+                    <span>{item.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {parsedDetail.rawJson && (
+              <details className={styles.rawDetails}>
+                <summary>查看原始 JSON</summary>
+                <pre className={styles.detailBlock}>{parsedDetail.rawJson}</pre>
+              </details>
             )}
           </div>
         )}

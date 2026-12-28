@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { formatRole, roleSelect, validPermissionIds } from '@/lib/role-permissions';
+import { formatRole, resolveValidPermissions, roleSelect } from '@/lib/role-permissions';
 import { writeAuditLog } from '@/lib/audit-log';
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '@/lib/permission';
@@ -70,7 +70,10 @@ export async function POST(request: Request) {
     if (['SUPER_ADMIN', 'ADMIN', 'USER'].includes(name.trim().toUpperCase())) {
       return apiError('系统角色名称不能重复使用', 400);
     }
-    if (permissionIds !== undefined && !(await validPermissionIds(name, permissionIds))) {
+    const assignedPermissions = permissionIds !== undefined
+      ? await resolveValidPermissions(name, permissionIds)
+      : [];
+    if (assignedPermissions === null) {
       return apiError('包含不可分配的权限', 400);
     }
 
@@ -88,7 +91,15 @@ export async function POST(request: Request) {
       await writeAuditLog({
         actorId: actor.id, actorUsername: actor.username, action: 'role.create',
         targetType: 'role', targetId: created.id, targetLabel: created.name,
-        detail: { permissionIds: permissionIds ?? [] },
+        detail: {
+          permissionIds: permissionIds ?? [],
+          ...(assignedPermissions.length > 0
+            ? {
+                afterCount: assignedPermissions.length,
+                addedPermissions: assignedPermissions.map(({ code, name: permName }) => ({ code, name: permName })),
+              }
+            : {}),
+        },
       }, tx);
       return created;
     });

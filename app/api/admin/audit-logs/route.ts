@@ -1,8 +1,9 @@
 import { prisma } from '@/lib/prisma';
 import { requireRole } from '@/lib/permission';
 import { Role } from '@/constants/permission';
-import { apiSuccess, handleApiError } from '@/lib/api-response';
+import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
 import { parsePagination } from '@/lib/pagination';
+import { intersectRiskWhere, parseAuditLogFilters } from '@/lib/audit-meta';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,34 +16,18 @@ export async function GET(request: Request) {
       defaultPageSize: 20,
       maxPageSize: 500,
     });
-    const action = searchParams.get('action') || '';
-    const actorUsername = searchParams.get('actorUsername') || '';
-    const startDate = searchParams.get('startDate') || '';
-    const endDate = searchParams.get('endDate') || '';
 
-    const where: Record<string, unknown> = {};
-    if (action) where.action = action;
-    if (actorUsername) where.actorUsername = { contains: actorUsername };
-    if (startDate || endDate) {
-      const createdAt: Record<string, Date> = {};
-      if (startDate) {
-        const start = new Date(startDate);
-        if (!Number.isNaN(start.getTime())) {
-          start.setHours(0, 0, 0, 0);
-          createdAt.gte = start;
-        }
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        if (!Number.isNaN(end.getTime())) {
-          end.setHours(23, 59, 59, 999);
-          createdAt.lte = end;
-        }
-      }
-      if (createdAt.gte || createdAt.lte) where.createdAt = createdAt;
+    const parsed = parseAuditLogFilters(searchParams);
+    if (!parsed.ok) {
+      return apiError(parsed.error, 400);
     }
 
-    const [list, total] = await Promise.all([
+    const { where, baseWhere } = parsed;
+    const highWhere = intersectRiskWhere(baseWhere, 'high');
+    const mediumWhere = intersectRiskWhere(baseWhere, 'medium');
+    const lowWhere = intersectRiskWhere(baseWhere, 'low');
+
+    const [list, total, high, medium, low] = await Promise.all([
       prisma.auditLog.findMany({
         where,
         orderBy: { id: 'desc' },
@@ -50,11 +35,19 @@ export async function GET(request: Request) {
         take,
       }),
       prisma.auditLog.count({ where }),
+      highWhere ? prisma.auditLog.count({ where: highWhere }) : Promise.resolve(0),
+      mediumWhere ? prisma.auditLog.count({ where: mediumWhere }) : Promise.resolve(0),
+      lowWhere ? prisma.auditLog.count({ where: lowWhere }) : Promise.resolve(0),
     ]);
 
-    return apiSuccess({ list, total, page, pageSize });
+    return apiSuccess({
+      list,
+      total,
+      page,
+      pageSize,
+      riskSummary: { high, medium, low },
+    });
   } catch (error) {
     return handleApiError(error, '获取审计日志失败', 'GET /api/admin/audit-logs error');
   }
 }
-

@@ -109,6 +109,10 @@ export async function POST(request: Request) {
       }
     }
 
+    if (userStatus !== 1 && (targetRole.name === 'ADMIN' || targetRole.name === 'SUPER_ADMIN')) {
+      return apiError('停用状态不能直接创建管理员账号', 400);
+    }
+
     const initialPassword = generateInitialPassword();
 
     const hash = await bcrypt.hash(initialPassword, 10);

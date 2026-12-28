@@ -138,6 +138,26 @@ describe('PATCH /api/users/[id]/role', () => {
     expect(mockWriteAuditLog).not.toHaveBeenCalled();
   });
 
+  it('停用账号禁止直接提升为 ADMIN，但允许将停用的 ADMIN 降为 USER', async () => {
+    mockUserFindUnique.mockReset().mockResolvedValueOnce({ ...TARGET_USER, status: 0 });
+    const promoteRes = await PATCH(makeRequest({ role: 'ADMIN' }), ctx('2'));
+    expect(promoteRes.status).toBe(409);
+    expect((await promoteRes.json()).message).toContain('停用');
+    expect(deleteRoles).not.toHaveBeenCalled();
+    expect(addRole).not.toHaveBeenCalled();
+    expect(mockWriteAuditLog).not.toHaveBeenCalled();
+
+    mockUserFindUnique.mockReset().mockResolvedValueOnce({
+      ...TARGET_USER,
+      status: 0,
+      userRoles: [{ role: { name: 'ADMIN' } }],
+    });
+    mockRoleFind.mockResolvedValueOnce({ id: 10, name: 'USER' });
+    const demoteRes = await PATCH(makeRequest({ role: 'USER' }), ctx('2'));
+    expect(demoteRes.status).toBe(200);
+    expect(mockWriteAuditLog).toHaveBeenCalledOnce();
+  });
+
   it('降为 USER 时审计 action 为 role.revoke_admin', async () => {
     mockUserFindUnique.mockReset()
       .mockResolvedValueOnce({ ...TARGET_USER, userRoles: [{ role: { name: 'ADMIN' } }, { role: { name: 'operator' } }] })

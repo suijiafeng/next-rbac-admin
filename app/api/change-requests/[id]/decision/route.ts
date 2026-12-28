@@ -5,7 +5,8 @@ import { apiError, apiSuccess, handleApiError } from '@/lib/api-response';
 import { writeAuditLog } from '@/lib/audit-log';
 import { roleLabel } from '@/lib/governance';
 import { resolveRoleFromNames } from '@/lib/user-role';
-import { approvalPreview, approvalRoleSelect } from '@/lib/role-approval';
+import { approvalPreview, approvalRoleSelect, type ApprovalPreview } from '@/lib/role-approval';
+import { permissionNames } from '@/lib/role-changes';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +27,7 @@ export async function POST(request: Request, context: { params: { id: string } }
       if (cr.status !== 'PENDING') return apiError('这条申请已处理', 409);
 
       let roleId: number | undefined;
+      let approvedPreview: ApprovalPreview | undefined;
       if (approve) {
         if (cr.type !== 'ASSIGN_ROLE' || !['ADMIN', 'USER'].includes(cr.toRole) ||
             !['ADMIN', 'USER'].includes(cr.fromRole) || cr.fromRole === cr.toRole) {
@@ -33,10 +35,13 @@ export async function POST(request: Request, context: { params: { id: string } }
         }
         const user = await tx.user.findUnique({
           where: { id: cr.targetUserId },
-          select: { username: true, userRoles: { select: { role: { select: approvalRoleSelect } } } },
+          select: { username: true, status: true, userRoles: { select: { role: { select: approvalRoleSelect } } } },
         });
         if (!user) return apiError('目标用户已不存在', 404);
         if (user.username !== cr.targetUsername) return apiError('用户名已变更，请核对账号后重新申请', 409);
+        if (cr.toRole === 'ADMIN' && user.status !== 1) {
+          return apiError('目标账号已停用，不能提升为管理员，请驳回申请', 409);
+        }
         // 临时管理员和常驻管理员使用同一个角色关联，回收任务会移除这条关联。
         const grant = await tx.tempGrant.findFirst({
           where: { userId: cr.targetUserId, status: 'ACTIVE' },
@@ -52,6 +57,7 @@ export async function POST(request: Request, context: { params: { id: string } }
           return apiError('角色或权限已变化，请刷新后重新核对', 409);
         }
         roleId = role.id;
+        approvedPreview = preview;
       }
 
       // 只有成功将待审批记录改为终态的请求才能写入角色和审计。
@@ -77,11 +83,39 @@ export async function POST(request: Request, context: { params: { id: string } }
           create: { userId, roleId },
         });
       }
+
+      const beforePerms = approvedPreview?.roles[cr.fromRole] ?? [];
+      const afterPerms = approvedPreview?.roles[cr.toRole] ?? [];
+      const addedPermissions = approve
+        ? afterPerms
+            .filter((code) => !beforePerms.includes(code))
+            .map((code) => ({ code, name: permissionNames[code] }))
+        : undefined;
+      const removedPermissions = approve
+        ? beforePerms
+            .filter((code) => !afterPerms.includes(code))
+            .map((code) => ({ code, name: permissionNames[code] }))
+        : undefined;
+
       await writeAuditLog({
         actorId: actor.id, actorUsername: actor.username,
         action: approve ? 'change.approve' : 'change.reject',
         targetType: 'user', targetId: cr.targetUserId, targetLabel: cr.targetUsername,
-        detail: { from: cr.fromRole, to: cr.toRole, changeRequestId: cr.id },
+        detail: {
+          from: cr.fromRole,
+          to: cr.toRole,
+          changeRequestId: cr.id,
+          ...(cr.reason ? { reason: cr.reason } : {}),
+          ...(approvedPreview?.customRoles.length ? { customRoles: approvedPreview.customRoles } : {}),
+          ...(approve
+            ? {
+                beforeCount: beforePerms.length,
+                afterCount: afterPerms.length,
+                addedPermissions,
+                removedPermissions,
+              }
+            : {}),
+        },
       }, tx);
       return apiSuccess(true, approve
         ? cr.targetUsername + ' 已变更为' + roleLabel(cr.toRole)

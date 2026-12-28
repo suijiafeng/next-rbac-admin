@@ -31,6 +31,9 @@ export async function PATCH(request: Request, context: { params: { id: string } 
       if (!target) return apiError('用户不存在', 404);
       const from = resolveRoleFromNames(target.userRoles.map(item => item.role.name));
       if (from === 'SUPER_ADMIN') return apiError('不能修改超级管理员的角色', 403);
+      if (role === 'ADMIN' && target.status !== 1) {
+        return apiError('目标账号已停用，不能提升为管理员', 409);
+      }
 
       const grant = await tx.tempGrant.findFirst({
         where: { userId: id, status: 'ACTIVE' }, select: { id: true },

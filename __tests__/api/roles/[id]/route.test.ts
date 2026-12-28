@@ -1,17 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { mockRequirePermission, mockFindUnique, mockUpdate, mockDelete, mockTransaction } = vi.hoisted(() => ({
+const { mockRequirePermission, mockFindUnique, mockUpdate, mockDelete, mockTransaction, mockPermissionFindMany } = vi.hoisted(() => ({
   mockRequirePermission: vi.fn(),
   mockFindUnique: vi.fn(),
   mockUpdate: vi.fn(),
   mockDelete: vi.fn(),
   mockTransaction: vi.fn(),
+  mockPermissionFindMany: vi.fn(),
 }));
 
 vi.mock('@/lib/permission', () => ({ requirePermission: mockRequirePermission }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     role: { findUnique: mockFindUnique, update: mockUpdate, delete: mockDelete },
+    permission: { findMany: mockPermissionFindMany },
     $transaction: mockTransaction,
   },
 }));
@@ -30,7 +32,7 @@ const MOCK_ROLE = {
 
 const tx = {
   role: { findUnique: mockFindUnique, findUniqueOrThrow: mockFindUnique, updateMany: mockUpdate, deleteMany: mockDelete },
-  rolePermission: { deleteMany: vi.fn() },
+  rolePermission: { deleteMany: vi.fn(), createMany: vi.fn() },
   auditLog: { create: vi.fn() },
 };
 
@@ -115,6 +117,48 @@ describe('PUT /api/roles/[id]', () => {
     mockFindUnique.mockResolvedValueOnce({ ...MOCK_ROLE, name: 'SUPER_ADMIN' });
     const res = await PUT(makePutRequest({ permissionIds: [1, 2] }), { params: makeParams('1') });
     expect(res.status).toBe(403);
+  });
+
+  it('修改权限时审计日志记录增减明细和前后数量', async () => {
+    mockRequirePermission.mockResolvedValue({ user: { id: 1, username: 'super' } });
+    const existingRole = {
+      ...MOCK_ROLE,
+      rolePermissions: [
+        { permission: { id: 1, code: 'user:view', name: '查看用户' } },
+        { permission: { id: 2, code: 'goods:submit', name: '录入与提交货品' } },
+      ],
+    };
+    mockFindUnique
+      .mockResolvedValueOnce(existingRole)
+      .mockResolvedValueOnce({
+        ...MOCK_ROLE,
+        rolePermissions: [
+          { permission: { id: 1, code: 'user:view', name: '查看用户' } },
+          { permission: { id: 3, code: 'user:edit', name: '编辑用户' } },
+        ],
+      });
+    mockPermissionFindMany.mockResolvedValueOnce([
+      { id: 1, code: 'user:view', name: '查看用户' },
+      { id: 3, code: 'user:edit', name: '编辑用户' },
+    ]);
+
+    const res = await PUT(
+      makePutRequest({ permissionIds: [1, 3], updatedAt: MOCK_ROLE.updatedAt.toISOString() }),
+      { params: makeParams('2') },
+    );
+    expect(res.status).toBe(200);
+    expect(tx.rolePermission.createMany).toHaveBeenCalledWith({
+      data: [{ roleId: 2, permissionId: 1 }, { roleId: 2, permissionId: 3 }],
+    });
+    const auditPayload = tx.auditLog.create.mock.calls[0][0].data;
+    expect(auditPayload.action).toBe('role.permissions');
+    expect(JSON.parse(auditPayload.detail)).toMatchObject({
+      permissionIds: [1, 3],
+      beforeCount: 2,
+      afterCount: 2,
+      addedPermissions: [{ code: 'user:edit', name: '编辑用户' }],
+      removedPermissions: [{ code: 'goods:submit', name: '录入与提交货品' }],
+    });
   });
 
   it('无权限时返回 403', async () => {

@@ -172,7 +172,7 @@ model Announcement {
 model ChangeRequest {
   id                Int       @id @default(autoincrement())
   type              String    // ASSIGN_ROLE
-  status            String    @default("PENDING") // PENDING / APPROVED / REJECTED
+  status            String    @default("PENDING") // PENDING / APPROVED / REJECTED / WITHDRAWN
   targetUserId      Int
   targetUsername    String
   fromRole          String

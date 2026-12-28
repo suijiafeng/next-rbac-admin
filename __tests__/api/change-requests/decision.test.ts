@@ -27,7 +27,7 @@ const role = (id: number, name: string, ...codes: string[]) => ({
 const reader = role(3, 'USER', PERMISSIONS.EXAM_TAKE);
 const admin = role(4, 'ADMIN', PERMISSIONS.USER_VIEW);
 const operator = role(6, 'operator', PERMISSIONS.GOODS_REVIEW, PERMISSIONS.CHANGE_APPROVE);
-const account = (...roles: typeof reader[]) => ({ id: 7, username: 'reader', userRoles: roles.map(role => ({ role })) });
+const account = (...roles: typeof reader[]) => ({ id: 7, username: 'reader', status: 1, userRoles: roles.map(role => ({ role })) });
 async function review() {
   const res = await GET(new Request('http://localhost/api/change-requests'));
   return (await res.json()).data.list[0].approval;
@@ -90,10 +90,35 @@ describe('角色审批', () => {
       data: expect.objectContaining({ status: 'APPROVED', decidedById: 1 }),
     });
     expect(tx.userRole.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { userId: 7, roleId: 4 } }));
-    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'change.approve', targetId: 7 }), tx);
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'change.approve',
+      targetId: 7,
+      detail: expect.objectContaining({
+        from: 'USER',
+        to: 'ADMIN',
+        changeRequestId: 2,
+        beforeCount: 1,
+        afterCount: 1,
+        addedPermissions: [{ code: PERMISSIONS.USER_VIEW, name: '查看用户' }],
+        removedPermissions: [{ code: PERMISSIONS.EXAM_TAKE, name: '参加考试' }],
+      }),
+    }), tx);
+  });
+  it('审批期间目标账号非启用状态时禁止批准提升为管理员，但仍可驳回', async () => {
+    tx.user.findUnique.mockResolvedValueOnce({ ...account(reader), status: 0 });
+    const approveRes = await send('approve');
+    expect(approveRes.status).toBe(409);
+    expect((await approveRes.json()).message).toContain('停用');
+
+    tx.user.findUnique.mockResolvedValueOnce({ ...account(reader), status: 2 });
+    expect((await send('approve')).status).toBe(409);
+    expect(tx.changeRequest.updateMany).not.toHaveBeenCalled();
+    expect(tx.userRole.upsert).not.toHaveBeenCalled();
+
+    expect((await send('reject')).status).toBe(200);
   });
   it('目标账号已更名时需重新提交', async () => {
-    tx.user.findUnique.mockResolvedValue({ username: 'renamed', userRoles: [{ role: { name: 'USER' } }] });
+    tx.user.findUnique.mockResolvedValue({ username: 'renamed', status: 1, userRoles: [{ role: { name: 'USER' } }] });
     expect((await send('approve')).status).toBe(409);
     expect(tx.changeRequest.updateMany).not.toHaveBeenCalled();
   });
@@ -130,7 +155,7 @@ describe('角色审批', () => {
     expect(mocks.audit).not.toHaveBeenCalled();
   });
   it.each(['SUPER_ADMIN', 'ADMIN'])('申请后角色变成 %s 时需重新核对', async role => {
-    tx.user.findUnique.mockResolvedValue({ username: 'reader', userRoles: [{ role: { name: role } }] });
+    tx.user.findUnique.mockResolvedValue({ username: 'reader', status: 1, userRoles: [{ role: { name: role } }] });
     expect((await send('approve')).status).toBe(409);
     expect(tx.changeRequest.updateMany).not.toHaveBeenCalled();
     expect(tx.userRole.deleteMany).not.toHaveBeenCalled();

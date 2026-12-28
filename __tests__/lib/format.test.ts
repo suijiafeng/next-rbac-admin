@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatDateTime, formatDate } from '@/lib/format';
+import { formatDateTime, formatDateTimeInZone, formatDateStampInZone, formatDate } from '@/lib/format';
 
 describe('formatDateTime', () => {
   it('格式化有效日期字符串', () => {
@@ -34,6 +34,18 @@ describe('formatDateTime', () => {
 
   it('无效日期字符串返回 -', () => {
     expect(formatDateTime('not-a-date')).toBe('-');
+  });
+
+  it('formatDateTimeInZone 固定按目标时区输出时间', () => {
+    expect(formatDateTimeInZone('2026-06-28T00:08:16.000Z', 'Asia/Shanghai')).toContain('08:08:16');
+    expect(formatDateTimeInZone(null, 'Asia/Shanghai')).toBe('-');
+  });
+
+  it('formatDateStampInZone 固定按目标时区输出 YYYY-MM-DD（跨零点一致）', () => {
+    // UTC 16:30 = 北京时间次日 00:30
+    expect(formatDateStampInZone('2026-06-01T16:30:00.000Z', 'Asia/Shanghai')).toBe('2026-06-02');
+    expect(formatDateStampInZone('2026-06-01T16:30:00.000Z', 'UTC')).toBe('2026-06-01');
+    expect(formatDateStampInZone('not-a-date', 'Asia/Shanghai')).toBe('-');
   });
 });
 

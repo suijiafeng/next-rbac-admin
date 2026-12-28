@@ -142,18 +142,6 @@ export default function PageTabs() {
                   }
                 }}
               >
-                {/* 活动指示点 */}
-                {isActive && (
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      background: 'var(--color-primary)',
-                      flexShrink: 0,
-                    }}
-                  />
-                )}
                 <span>{tab.label}</span>
                 {tab.closable && (
                   <span

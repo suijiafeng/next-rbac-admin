@@ -394,11 +394,11 @@ export default function ProfilePage() {
     <Card loading={loading} variant="borderless">
       {/* 头像区域 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 24 }}>
-        <div style={{ position: 'relative', display: 'inline-block' }}>
+        <div style={{ position: 'relative', display: 'inline-block', width: 72, height: 72, flexShrink: 0 }}>
           <Avatar
             size={72}
             src={avatarSrc}
-            style={{ background: '#1677ff', fontSize: 28, fontWeight: 700 }}
+            style={{ background: '#1677ff', fontSize: 28, fontWeight: 700, display: 'block' }}
           >
             {!avatarSrc && displayName[0]?.toUpperCase()}
           </Avatar>

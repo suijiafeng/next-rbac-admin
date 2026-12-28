@@ -31,7 +31,7 @@ const { Header } = Layout;
 
 // ─── 角色标签 ─────────────────────────────────────────────
 const ROLE_LABEL: Record<string, { text: string; color: string }> = {
-  SUPER_ADMIN: { text: '超级管理员', color: 'magenta' },
+  SUPER_ADMIN: { text: '超级管理员', color: 'geekblue' },
   ADMIN: { text: '管理员', color: 'blue' },
   USER: { text: '普通用户', color: 'default' },
 };

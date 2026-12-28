@@ -21,9 +21,11 @@ export type AuditAction =
   | 'change.submit'
   | 'change.approve'
   | 'change.reject'
+  | 'change.withdraw'
   | 'temp.grant'
   | 'temp.revoke'
   | 'temp.expire'
+  | 'audit.export'
   | 'exam.submit'
   | 'exam.withdraw'
   | 'exam.approve'
@@ -37,7 +39,7 @@ export interface AuditLogInput {
   actorId: number | null;
   actorUsername: string;
   action: AuditAction;
-  targetType: 'user' | 'role' | 'settings' | 'exam' | 'goods';
+  targetType: 'user' | 'role' | 'settings' | 'exam' | 'goods' | 'audit';
   targetId?: string | number | null;
   targetLabel?: string | null;
   detail?: unknown;

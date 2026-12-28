@@ -1,9 +1,14 @@
 .attention {
-  color: #915300;
+  color: var(--text-primary);
+  font-weight: 500;
 }
 
-:global(html[data-theme='dark']) .attention {
-  color: #f8c663;
+.rejected {
+  color: var(--color-danger);
+}
+
+.muted {
+  color: var(--text-secondary);
 }
 
 .requestRow {
@@ -15,9 +20,25 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px 24px;
+  min-height: 22px;
   margin-bottom: 12px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.skeletonTable {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.skeletonRow {
+  display: grid;
+  grid-template-columns: 1fr 180px 120px 80px 160px;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .stats details {
@@ -34,12 +55,27 @@
   outline-offset: 2px;
 }
 
+.filterRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.actions .withdrawInput {
+  width: 260px;
+  max-width: 100%;
+  flex: 0 1 260px;
+}
+
 .details {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 12px;
+  padding: 16px 20px;
   margin-block: 0 12px;
+  border-radius: var(--radius-md);
   background: var(--bg-subtle);
   overflow-wrap: anywhere;
 }
@@ -59,28 +95,88 @@
   white-space: pre-wrap;
 }
 
-.changes {
+.changesGrid {
   display: grid;
-  grid-template-columns: 4em minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 12px;
   border-top: 1px solid var(--border-base);
-  padding-top: 8px;
+  padding-top: 12px;
+}
+
+.changes {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-container);
 }
 
 .changeHeading {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
+.changeHeadingLabel {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.changeHeadingRemove {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
 .permissionList {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(9em, 100%), 1fr));
-  gap: 4px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(8.5em, 100%), 1fr));
+  gap: 6px 10px;
   margin: 0;
   padding: 0;
   list-style: none;
+  font-size: 12px;
+}
+
+.permissionItem {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.permSign {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.permSignRemove {
+  color: var(--color-danger);
+}
+
+.noticeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+
+.noticeTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-sm);
+  background: var(--bg-container);
+  color: var(--text-primary);
+  font-weight: 500;
 }
 
 .actions {
@@ -98,6 +194,14 @@
 }
 
 @media (max-width: 767px) {
+  .skeletonRow {
+    grid-template-columns: 1fr 72px;
+  }
+
+  .skeletonRow > :nth-child(n + 3) {
+    display: none;
+  }
+
   .stats {
     gap: 8px 16px;
   }
@@ -111,23 +215,18 @@
   }
 
   .changes {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-
-  .changeHeading {
-    flex-direction: row;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
   }
 
   .permissionList {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 2px 8px;
+    gap: 4px 6px;
   }
 
   .details {
-    padding: 8px 4px;
-    gap: 8px;
+    padding: 12px;
+    gap: 10px;
   }
 
   .requestRow button,
@@ -139,5 +238,10 @@
   .actions {
     justify-content: flex-start;
     gap: 8px;
+  }
+
+  .actions .withdrawInput {
+    width: 100%;
+    flex: 1 1 100%;
   }
 }

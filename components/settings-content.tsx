@@ -16,6 +16,7 @@ import {
   Popconfirm,
   Segmented,
   Select,
+  Skeleton,
   Space,
   Switch,
   Table,
@@ -28,7 +29,6 @@ import {
   AuditOutlined,
   DownloadOutlined,
   GlobalOutlined,
-  InfoCircleOutlined,
   KeyOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -37,6 +37,17 @@ import {
   UserSwitchOutlined,
 } from '@ant-design/icons';
 import { request } from '@/lib/request';
+import { formatDateStampInZone } from '@/lib/format';
+import { roleLabel } from '@/lib/governance';
+import {
+  AUDIT_ACTION_META,
+  AUDIT_RISK_LABELS,
+  AUDIT_TIME_ZONE,
+  getActionLabel,
+  getActionRisk,
+  parseAuditDetail,
+} from '@/lib/audit-meta';
+import type { AuthInfo } from '@/types/auth';
 import type { UserItem } from '@/types/user';
 import type { PageResponse } from '@/types/request';
 import type { TabsProps } from 'antd';
@@ -69,27 +80,9 @@ interface AuditLogItem {
 
 const settingsLabelClassName = 'inline-block w-[110px]';
 
-const ACTION_LABELS: Record<string, { label: string; color: string }> = {
-  'user.create': { label: '新增用户', color: 'cyan' },
-  'user.update': { label: '编辑用户', color: 'cyan' },
-  'role.permissions': { label: '调整角色权限', color: 'cyan' },
-  'role.create': { label: '创建角色', color: 'cyan' },
-  'role.update': { label: '编辑角色', color: 'cyan' },
-  'role.delete': { label: '删除角色', color: 'red' },
-  'user.delete': { label: '删除用户', color: 'red' },
-  'role.grant_admin': { label: '授予管理员', color: 'blue' },
-  'role.revoke_admin': { label: '撤销管理员', color: 'orange' },
-  'user.suspend': { label: '暂停用户', color: 'warning' },
-  'user.unsuspend': { label: '启用用户', color: 'success' },
-  'user.reset_password': { label: '重置密码', color: 'purple' },
-  'user.login': { label: '用户登录', color: 'green' },
-  'user.password_change': { label: '修改密码', color: 'gold' },
-  'settings.update': { label: '修改设置', color: 'geekblue' },
-};
-
-// 角色显示元信息（中文名 + Tag 颜色）
+// 角色显示元信息（中文名 + 克制 Tag 颜色）
 const ROLE_META: Record<string, { label: string; color: string }> = {
-  SUPER_ADMIN: { label: '超级管理员', color: 'magenta' },
+  SUPER_ADMIN: { label: '超级管理员', color: 'geekblue' },
   ADMIN: { label: '管理员', color: 'blue' },
   USER: { label: '普通用户', color: 'default' },
 };
@@ -120,17 +113,15 @@ const getUserPermissionColumns = (options: {
       title: '邮箱',
       dataIndex: 'email',
       key: 'email',
+      ellipsis: true,
       render: (email: string | null) => email || '-',
     },
     {
       title: '角色',
       dataIndex: 'role',
       key: 'role',
-      width: 120,
-      render: (role: string) => {
-        const meta = getRoleMeta(role);
-        return <Tag color={meta.color}>{meta.label}</Tag>;
-      },
+      width: 112,
+      render: (role: string) => getRoleMeta(role).label,
     },
     {
       title: '加入时间',
@@ -146,17 +137,11 @@ const getUserPermissionColumns = (options: {
       width: 100,
       render: (status: number) =>
         status === 1 ? (
-          <Tag color="success">正常</Tag>
+          <Text type="secondary">正常</Text>
         ) : (
-          <Space size={4}>
-            <Tag color="warning">已暂停</Tag>
-            <Tooltip title="该用户已被暂停，登录将被拒绝">
-              <InfoCircleOutlined
-                className="cursor-default"
-                style={{ color: 'var(--text-tertiary)' }}
-              />
-            </Tooltip>
-          </Space>
+          <Tooltip title="已停用，禁止登录及提升为管理员">
+            <Tag color="error">已停用</Tag>
+          </Tooltip>
         ),
     },
     {
@@ -168,16 +153,23 @@ const getUserPermissionColumns = (options: {
         const isSelf = user.id === currentUserId;
         const isSuperAdminRow = user.role === 'SUPER_ADMIN';
 
-        // 角色切换目标：ADMIN ↔ USER；SUPER_ADMIN 不允许切换
+        // 角色切换目标：ADMIN ↔ USER；SUPER_ADMIN 不允许切换；已停用账号不允许提升为管理员
         let roleSwitchNode: React.ReactNode = null;
         if (!isSuperAdminRow) {
           const targetRole: 'ADMIN' | 'USER' = user.role === 'ADMIN' ? 'USER' : 'ADMIN';
           const targetLabel = ROLE_META[targetRole].label;
           const isDemote = user.role === 'ADMIN';
-          roleSwitchNode = (
+          const isSuspendedPromote = !isDemote && user.status !== 1;
+          roleSwitchNode = isSuspendedPromote ? (
+            <Tooltip title="该账号已停用，启用后才能提升为管理员">
+              <Button type="link" size="small" disabled>
+                升为管理员
+              </Button>
+            </Tooltip>
+          ) : (
             <Popconfirm
               title={`将 ${user.username} 改为${targetLabel}？`}
-              description={isDemote ? '该用户将失去管理员权限，账号本身不受影响' : '该用户将获得管理员权限'}
+              description={isDemote ? '失去管理员权限，账号保留' : '授予管理员权限'}
               onConfirm={() => onChangeRole(user, targetRole)}
               okText={`改为${targetLabel}`}
               cancelText="取消"
@@ -205,7 +197,7 @@ const getUserPermissionColumns = (options: {
             </Popconfirm>
             <Popconfirm
               title={`重置 ${user.username} 的密码？`}
-              description="重置后会生成随机临时密码，请通知用户尽快修改"
+              description="生成随机临时密码"
               onConfirm={() => onResetPassword(user)}
               okText="重置密码"
               cancelText="取消"
@@ -246,19 +238,25 @@ const SettingsContent = () => {
 
   // —— 添加分配弹窗 —— //
   const [addAdminOpen, setAddAdminOpen] = useState(false);
-  const [candidateKeyword, setCandidateKeyword] = useState('');
   const [candidates, setCandidates] = useState<UserItem[]>([]);
   const [candidatesLoading, setCandidatesLoading] = useState(false);
   const [selectedCandidateId, setSelectedCandidateId] = useState<number | undefined>();
   // 弹窗里要分配的目标角色（后端 PATCH 仅接受 ADMIN/USER）
   const [addTargetRole, setAddTargetRole] = useState<'ADMIN' | 'USER'>('ADMIN');
   const [addingAdmin, setAddingAdmin] = useState(false);
+  const [resetPasswordNotice, setResetPasswordNotice] = useState<{ username: string; password: string } | null>(null);
 
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [auditExporting, setAuditExporting] = useState(false);
   const [auditFilter, setAuditFilter] = useState<string>('');
   const [auditActorFilter, setAuditActorFilter] = useState<string>('');
   const [auditDateRange, setAuditDateRange] = useState<[string, string] | null>(null);
+  const [appliedAuditFilters, setAppliedAuditFilters] = useState<{
+    action: string;
+    actorUsername: string;
+    dateRange: [string, string] | null;
+  }>({ action: '', actorUsername: '', dateRange: null });
   const [auditPagination, setAuditPagination] = useState({ current: 1, pageSize: 20, total: 0 });
   const [auditDetail, setAuditDetail] = useState<AuditLogItem | null>(null);
 
@@ -285,9 +283,9 @@ const SettingsContent = () => {
 
   const loadCurrentUser = useCallback(async () => {
     try {
-      const result = await request<UserItem>('/api/profile');
-      setCurrentRole(result.data.role);
-      setCurrentUserId(result.data.id);
+      const result = await request<AuthInfo>('/api/profile');
+      setCurrentRole(result.data.role ?? result.data.user?.role ?? '');
+      setCurrentUserId(result.data.user?.id ?? null);
     } catch {
     }
   }, []);
@@ -332,12 +330,14 @@ const SettingsContent = () => {
     ) => {
       try {
         setAuditLoading(true);
+        const trimmedActor = actorUsername.trim();
+        setAppliedAuditFilters({ action, actorUsername: trimmedActor, dateRange });
         const result = await request<PageResponse<AuditLogItem>>('/api/admin/audit-logs', {
           params: {
             page,
             pageSize,
             action,
-            actorUsername,
+            actorUsername: trimmedActor,
             startDate: dateRange?.[0] ?? '',
             endDate: dateRange?.[1] ?? '',
           },
@@ -352,6 +352,52 @@ const SettingsContent = () => {
     },
     [auditFilter, auditActorFilter, auditDateRange],
   );
+
+  const handleExportAuditLogs = async () => {
+    if (auditExporting || auditPagination.total === 0) {
+      if (auditPagination.total === 0) message.info('暂无数据');
+      return;
+    }
+    setAuditExporting(true);
+    try {
+      const searchParams = new URLSearchParams();
+      if (appliedAuditFilters.action) searchParams.set('action', appliedAuditFilters.action);
+      if (appliedAuditFilters.actorUsername) searchParams.set('actorUsername', appliedAuditFilters.actorUsername);
+      if (appliedAuditFilters.dateRange?.[0]) searchParams.set('startDate', appliedAuditFilters.dateRange[0]);
+      if (appliedAuditFilters.dateRange?.[1]) searchParams.set('endDate', appliedAuditFilters.dateRange[1]);
+      const query = searchParams.toString();
+      const response = await fetch(`/api/admin/audit-logs/export${query ? `?${query}` : ''}`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.message || '导出审计日志失败');
+      }
+
+      const exportedCount = Number(response.headers.get('X-Export-Count') || '0');
+      const totalMatched = Number(response.headers.get('X-Export-Total') || String(exportedCount));
+      const truncated = response.headers.get('X-Export-Truncated') === 'true';
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `audit-logs-${formatDateStampInZone(new Date(), AUDIT_TIME_ZONE)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      if (truncated) {
+        message.warning(`已导出前 ${exportedCount} 条（共匹配 ${totalMatched} 条，请缩小时间或条件范围导出全量）`);
+      } else {
+        message.success(`已导出 ${exportedCount} 条审计日志`);
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '导出审计日志失败');
+    } finally {
+      setAuditExporting(false);
+    }
+  };
 
   useEffect(() => {
     loadSettings();
@@ -375,7 +421,6 @@ const SettingsContent = () => {
 
   const openAddAdmin = async () => {
     setAddAdminOpen(true);
-    setCandidateKeyword('');
     setSelectedCandidateId(undefined);
     setCandidates([]);
     // 弹窗默认要分配的角色 = 当前筛选选中的角色（若是 SUPER_ADMIN 则降级为 ADMIN）
@@ -419,6 +464,10 @@ const SettingsContent = () => {
     // 不能给 SUPER_ADMIN 改角色
     if (target && target.role === 'SUPER_ADMIN') {
       message.warning('超级管理员的角色不可修改');
+      return;
+    }
+    if (target && addTargetRole === 'ADMIN' && target.status !== 1) {
+      message.warning('目标账号已停用，不能提升为管理员');
       return;
     }
     try {
@@ -494,10 +543,11 @@ const SettingsContent = () => {
       const result = await request<{ defaultPassword: string }>(`/api/users/${user.id}/password/reset`, {
         method: 'POST',
       });
-      Modal.success({
-        title: '密码已重置',
-        content: `用户 ${user.username} 的密码已重置为：${result.data.defaultPassword}`,
+      setResetPasswordNotice({
+        username: user.username,
+        password: result.data.defaultPassword,
       });
+      message.success(`已重置 ${user.username} 的密码`);
     } catch (error) {
       message.error(error instanceof Error ? error.message : '操作失败');
     } finally {
@@ -562,46 +612,61 @@ const SettingsContent = () => {
       title: '时间',
       dataIndex: 'createdAt',
       key: 'createdAt',
-      width: 160,
+      width: 156,
       render: (v: string) => formatDateTime(v),
     },
     {
       title: '操作人',
       dataIndex: 'actorUsername',
       key: 'actorUsername',
-      width: 140,
+      width: 128,
+      ellipsis: true,
     },
     {
       title: '动作',
       dataIndex: 'action',
       key: 'action',
-      width: 140,
+      width: 128,
+      render: (action: string) => getActionLabel(action),
+    },
+    {
+      title: '风险',
+      key: 'risk',
+      dataIndex: 'action',
+      width: 72,
       render: (action: string) => {
-        const meta = ACTION_LABELS[action];
-        return meta ? <Tag color={meta.color}>{meta.label}</Tag> : <Tag>{action}</Tag>;
+        const risk = getActionRisk(action);
+        const label = AUDIT_RISK_LABELS[risk];
+        if (risk === 'high') return <span className={styles.riskHigh}>{label}</span>;
+        if (risk === 'medium') return <span className={styles.riskMedium}>{label}</span>;
+        return <Text type="secondary">{label}</Text>;
       },
     },
     {
       title: '对象',
       key: 'target',
       ellipsis: true,
-      render: (_v, row) => {
-        const t = row.targetLabel || row.targetId || '-';
-        return <span>{row.targetType === 'settings' ? `设置：${t}` : t}</span>;
-      },
+      render: (_v, row) => row.targetLabel || row.targetId || '—',
     },
     {
       title: '详情',
       dataIndex: 'detail',
       key: 'detail',
-      width: 120,
+      width: 96,
       render: (_v, row) =>
         row.detail ? (
-          <Button type="link" size="small" onClick={() => setAuditDetail(row)}>
+          <Button
+            type="link"
+            size="small"
+            onClick={(event) => {
+              event.stopPropagation();
+              setAuditDetail(row);
+            }}
+          >
             查看详情
           </Button>
         ) : (
-          '-'
+          <Text type="secondary">—</Text>
         ),
     },
   ];
@@ -613,11 +678,25 @@ const SettingsContent = () => {
         <span>
           <GlobalOutlined className="mr-1.5" />
           网站设置
-          {siteDirty && <span className={styles.dirtyBadge}>· 未保存</span>}
+          {siteDirty && <span className={styles.dirtyBadge}>(未保存)</span>}
         </span>
       ),
       children: (
-        <Card loading={loading} variant="borderless">
+        <Card variant="borderless">
+          {loading ? (
+            <div className={styles.settingSection} aria-busy="true" aria-label="正在加载安全策略">
+              <Text strong className={styles.settingSectionTitle}>安全策略</Text>
+              <div className={styles.formSkeleton}>
+                {[0, 1, 2, 3].map((idx) => (
+                  <div key={idx}>
+                    <Skeleton.Input active size="small" style={{ width: 120, marginBottom: 8, display: 'block' }} />
+                    <Skeleton.Input active size="default" style={{ width: idx < 2 ? 160 : 64 }} />
+                  </div>
+                ))}
+                <Skeleton.Button active size="default" style={{ width: 120 }} />
+              </div>
+            </div>
+          ) : (
           <Form
             form={siteForm}
             layout="vertical"
@@ -625,8 +704,7 @@ const SettingsContent = () => {
             onValuesChange={() => setSiteDirty(true)}
           >
             <div className={styles.settingSection}>
-              <Text strong className={styles.settingSectionTitle}>安全策略</Text>
-              <Text type="secondary" className={styles.settingSectionHint}>会话、登录限制与维护窗口配置</Text>
+              <Text strong className={styles.settingSectionTitle} style={{ marginBottom: 12 }}>安全策略</Text>
 
               {maintenanceOn && (
                 <Alert
@@ -641,7 +719,7 @@ const SettingsContent = () => {
               <Form.Item
                 label={<span className={settingsLabelClassName}>会话时长（天）</span>}
                 name="session_duration"
-                extra="用户登录后 Token 的有效期，超时后需重新登录"
+                extra="超时后需重新登录"
                 rules={[
                   { required: true, message: '请输入会话时长' },
                   { type: 'number', min: 1, max: 30, message: '请输入 1~30 之间的整数' },
@@ -652,7 +730,7 @@ const SettingsContent = () => {
               <Form.Item
                 label={<span className={settingsLabelClassName}>最大登录尝试次数</span>}
                 name="max_login_attempts"
-                extra="密码连续错误达到上限后，账号将被临时锁定"
+                extra="连续错误达上限后临时锁定"
                 rules={[
                   { required: true, message: '请输入最大登录尝试次数' },
                   { type: 'number', min: 1, max: 20, message: '请输入 1~20 之间的整数' },
@@ -664,7 +742,7 @@ const SettingsContent = () => {
                 label={<span className={settingsLabelClassName}>允许用户注册</span>}
                 name="allow_register"
                 valuePropName="checked"
-                extra="关闭后新用户将无法自行注册，仅可由管理员手动添加"
+                extra="关闭后仅管理员可新增账号"
               >
                 <Switch checkedChildren="开启" unCheckedChildren="关闭" />
               </Form.Item>
@@ -672,7 +750,7 @@ const SettingsContent = () => {
                 label={<span className={settingsLabelClassName}>维护模式</span>}
                 name="maintenance_mode"
                 valuePropName="checked"
-                extra="开启后仅超级管理员可登录系统，其余用户登录将被拒绝"
+                extra="开启后仅超级管理员可登录"
               >
                 <Switch checkedChildren="开启" unCheckedChildren="关闭" />
               </Form.Item>
@@ -690,6 +768,7 @@ const SettingsContent = () => {
               </Button>
             </Form.Item>
           </Form>
+          )}
         </Card>
       ),
     },
@@ -760,9 +839,26 @@ const SettingsContent = () => {
             ),
             children: (
               <Card variant="borderless">
+                {resetPasswordNotice && (
+                  <Alert
+                    type="success"
+                    showIcon
+                    closable
+                    className={styles.maintenanceAlert}
+                    onClose={() => setResetPasswordNotice(null)}
+                    message={`已重置 ${resetPasswordNotice.username} 的密码`}
+                    description={
+                      <Space size={6} wrap>
+                        <span>临时密码：</span>
+                        <Text code copyable strong>{resetPasswordNotice.password}</Text>
+                        <Text type="secondary">请尽快通知用户登录修改</Text>
+                      </Space>
+                    }
+                  />
+                )}
                 <Space className={styles.adminToolbar} wrap>
                   <Button type="primary" icon={<PlusOutlined />} onClick={openAddAdmin}>
-                    添加
+                    分配角色
                   </Button>
                   {/* 角色筛选 —— 来自 /api/roles */}
                   <Segmented
@@ -807,6 +903,7 @@ const SettingsContent = () => {
                   loading={usersLoading}
                   dataSource={visibleUsers}
                   columns={permissionColumns}
+                  scroll={{ x: 960 }}
                   pagination={{ pageSize: 10, showSizeChanger: false }}
                   size="middle"
                   locale={{
@@ -842,7 +939,7 @@ const SettingsContent = () => {
                       setAuditFilter(next);
                       loadAuditLogs(1, auditPagination.pageSize, next, auditActorFilter, auditDateRange);
                     }}
-                    options={Object.entries(ACTION_LABELS).map(([value, meta]) => ({
+                    options={Object.entries(AUDIT_ACTION_META).map(([value, meta]) => ({
                       value,
                       label: meta.label,
                     }))}
@@ -887,37 +984,11 @@ const SettingsContent = () => {
                     </Button>
                     <Button
                       icon={<DownloadOutlined />}
-                      onClick={() => {
-                        if (auditLogs.length === 0) { message.info('暂无数据'); return; }
-                        const headers = ['ID', '时间', '操作人', '动作', '对象类型', '对象', '详情'];
-                        const escape = (v: unknown) => {
-                          const s = v == null ? '' : String(v);
-                          if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-                          return s;
-                        };
-                        const lines = [
-                          headers.join(','),
-                          ...auditLogs.map((r) => [
-                            r.id,
-                            formatDateTime(r.createdAt),
-                            r.actorUsername,
-                            ACTION_LABELS[r.action]?.label ?? r.action,
-                            r.targetType,
-                            r.targetLabel ?? r.targetId ?? '',
-                            r.detail ?? '',
-                          ].map(escape).join(',')),
-                        ];
-                        const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                        message.success(`已导出本页 ${auditLogs.length} 条`);
-                      }}
+                      loading={auditExporting}
+                      disabled={auditLoading || auditPagination.total === 0}
+                      onClick={handleExportAuditLogs}
                     >
-                      导出本页 CSV
+                      导出筛选 CSV
                     </Button>
                     <Button
                       icon={<ReloadOutlined />}
@@ -933,7 +1004,18 @@ const SettingsContent = () => {
                   loading={auditLoading}
                   dataSource={auditLogs}
                   columns={auditColumns}
+                  scroll={{ x: 720 }}
                   size="middle"
+                  onRow={(record) =>
+                    record.detail
+                      ? {
+                          className: styles.clickableRow,
+                          onClick: () => {
+                            if (!window.getSelection()?.toString()) setAuditDetail(record);
+                          },
+                        }
+                      : {}
+                  }
                   pagination={{
                     current: auditPagination.current,
                     pageSize: auditPagination.pageSize,
@@ -951,31 +1033,16 @@ const SettingsContent = () => {
       : []),
   ];
 
-  const detailEntries = (() => {
-    if (!auditDetail?.detail) return [] as Array<[string, string]>;
-    try {
-      const parsed = JSON.parse(auditDetail.detail);
-      if (parsed && typeof parsed === 'object') {
-        return Object.entries(parsed).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)] as [string, string]);
-      }
-      return [['value', String(parsed)] as [string, string]];
-    } catch {
-      return [['raw', auditDetail.detail] as [string, string]];
-    }
-  })();
+  const parsedAuditDetail = useMemo(
+    () => (auditDetail ? parseAuditDetail(auditDetail.action, auditDetail.detail) : null),
+    [auditDetail],
+  );
 
   return (
     <>
       <Card
         variant="borderless"
-        title={
-          <Space size={6}>
-            <span>系统设置</span>
-            <Tooltip title="管理安全策略、账户密码以及管理员专属权限与审计配置。">
-              <InfoCircleOutlined style={{ color: 'var(--text-tertiary)' }} />
-            </Tooltip>
-          </Space>
-        }
+        title="系统设置"
         extra={
           <Button
             icon={<ReloadOutlined />}
@@ -997,33 +1064,23 @@ const SettingsContent = () => {
         open={addAdminOpen}
         onCancel={() => setAddAdminOpen(false)}
         onOk={handleAddAdmin}
-        okText="确认分配"
+        okText="确认分配角色"
+        cancelText="取消"
         okButtonProps={{ disabled: !selectedCandidateId, loading: addingAdmin }}
         destroyOnHidden
       >
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
-          {/* 1. 选择用户 */}
           <div>
-            <div style={{ marginBottom: 6, fontSize: 13, color: 'var(--text-secondary)' }}>用户</div>
-            <Input.Search
-              allowClear
-              placeholder="按用户名搜索"
-              value={candidateKeyword}
-              onChange={(e) => setCandidateKeyword(e.target.value)}
-              onSearch={(value) => searchCandidates(value)}
-              loading={candidatesLoading}
-              style={{ marginBottom: 8 }}
-            />
+            <div style={{ marginBottom: 6, fontSize: 13, color: 'var(--text-secondary)' }}>目标用户</div>
             <Select
               showSearch
-              placeholder="从候选用户中选择"
+              placeholder="输入用户名搜索并选择启用账号"
               style={{ width: '100%' }}
               value={selectedCandidateId}
               onChange={setSelectedCandidateId}
+              onSearch={(value) => { void searchCandidates(value); }}
               loading={candidatesLoading}
-              filterOption={(input, option) =>
-                String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-              }
+              filterOption={false}
               options={candidates.map((u) => ({
                 value: u.id,
                 label: `${u.username}（${u.nickname || '-'}）${u.email ? ` · ${u.email}` : ''} · ${getRoleMeta(u.role).label}`,
@@ -1034,7 +1091,6 @@ const SettingsContent = () => {
             />
           </div>
 
-          {/* 2. 选择目标角色（角色数据来自 /api/roles，过滤掉 SUPER_ADMIN —— 后端 PATCH 不接受） */}
           <div>
             <div style={{ marginBottom: 6, fontSize: 13, color: 'var(--text-secondary)' }}>目标角色</div>
             <Select
@@ -1068,7 +1124,7 @@ const SettingsContent = () => {
           </div>
 
           <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-            候选列表显示所有「启用」用户；超级管理员不可被重新分配。提交后该用户的角色将被替换为所选角色。
+            仅列出启用账号；分配后将覆盖原角色。
           </div>
         </Space>
       </Modal>
@@ -1078,24 +1134,53 @@ const SettingsContent = () => {
         open={!!auditDetail}
         onCancel={() => setAuditDetail(null)}
         footer={null}
+        width={600}
+        centered
+        styles={{ body: { maxHeight: 'calc(100vh - 140px)', overflowY: 'auto' } }}
         destroyOnHidden
       >
-        {auditDetail && (
-          <Descriptions column={1} size="small" bordered>
-            <Descriptions.Item label="时间">{formatDateTime(auditDetail.createdAt)}</Descriptions.Item>
-            <Descriptions.Item label="操作人">{auditDetail.actorUsername}</Descriptions.Item>
-            <Descriptions.Item label="动作">
-              {ACTION_LABELS[auditDetail.action]?.label || auditDetail.action}
-            </Descriptions.Item>
-            <Descriptions.Item label="对象">
-              {auditDetail.targetType === 'settings' ? `设置：${auditDetail.targetLabel || '-'}` : auditDetail.targetLabel || auditDetail.targetId || '-'}
-            </Descriptions.Item>
-            {detailEntries.map(([k, v]) => (
-              <Descriptions.Item key={k} label={k}>
-                <span className="break-all">{v}</span>
+        {auditDetail && parsedAuditDetail && (
+          <div>
+            <Descriptions column={1} size="small" bordered>
+              <Descriptions.Item label="时间">{formatDateTime(auditDetail.createdAt)}</Descriptions.Item>
+              <Descriptions.Item label="操作人">{auditDetail.actorUsername}</Descriptions.Item>
+              <Descriptions.Item label="动作">{getActionLabel(auditDetail.action)}</Descriptions.Item>
+              <Descriptions.Item label="对象">
+                {auditDetail.targetType === 'settings' ? `设置：${auditDetail.targetLabel || '—'}` : auditDetail.targetLabel || auditDetail.targetId || '—'}
               </Descriptions.Item>
-            ))}
-          </Descriptions>
+              {parsedAuditDetail.roleChange && (
+                <Descriptions.Item label="角色变更">
+                  {roleLabel(parsedAuditDetail.roleChange.from)} → {roleLabel(parsedAuditDetail.roleChange.to)}
+                </Descriptions.Item>
+              )}
+              {parsedAuditDetail.statusTransition && (
+                <Descriptions.Item label={parsedAuditDetail.statusTransition.title}>
+                  {parsedAuditDetail.statusTransition.fromLabel} → {parsedAuditDetail.statusTransition.toLabel}
+                </Descriptions.Item>
+              )}
+              {parsedAuditDetail.permissionDiff && parsedAuditDetail.permissionDiff.added.length > 0 && (
+                <Descriptions.Item label="新增权限">
+                  {parsedAuditDetail.permissionDiff.added.map((p) => p.name).join('、')}
+                </Descriptions.Item>
+              )}
+              {parsedAuditDetail.permissionDiff && parsedAuditDetail.permissionDiff.removed.length > 0 && (
+                <Descriptions.Item label="移除权限">
+                  {parsedAuditDetail.permissionDiff.removed.map((p) => p.name).join('、')}
+                </Descriptions.Item>
+              )}
+              {parsedAuditDetail.fields.map((item) => (
+                <Descriptions.Item key={`${item.label}-${item.value}`} label={item.label}>
+                  <span className="break-all">{item.value}</span>
+                </Descriptions.Item>
+              ))}
+            </Descriptions>
+            {parsedAuditDetail.rawJson && (
+              <details className={styles.rawDetails}>
+                <summary>查看原始 JSON</summary>
+                <pre className={styles.detailBlock}>{parsedAuditDetail.rawJson}</pre>
+              </details>
+            )}
+          </div>
         )}
       </Modal>
     </>

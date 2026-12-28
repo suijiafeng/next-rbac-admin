@@ -1,5 +1,6 @@
 import { writeAuditLog } from '@/lib/audit-log';
-import { formatRole, roleSelect, validPermissionIds } from '@/lib/role-permissions';
+import { canAssignPermission } from '@/lib/permission-map';
+import { diffPermissions, formatRole, resolveValidPermissions, roleSelect } from '@/lib/role-permissions';
 import { prisma } from '@/lib/prisma';
 import { requirePermission } from '@/lib/permission';
 import { PERMISSIONS } from '@/constants/permission';
@@ -28,7 +29,18 @@ export async function PUT(
       updatedAt?: string;
     };
 
-    const exists = await prisma.role.findUnique({ where: { id: roleId } });
+    const exists = await prisma.role.findUnique({
+      where: { id: roleId },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        updatedAt: true,
+        rolePermissions: {
+          select: { permission: { select: { id: true, code: true, name: true } } },
+        },
+      },
+    });
     if (!exists) return apiError('角色不存在', 404);
     if (exists.name === 'SUPER_ADMIN' && permissionIds !== undefined) {
       return apiError('超级管理员权限不能被修改', 403);
@@ -37,9 +49,19 @@ export async function PUT(
       return apiError('角色版本已变化，请刷新后核对再保存', 409);
     }
 
-    if (permissionIds !== undefined && !(await validPermissionIds(exists.name, permissionIds))) {
+    const nextPermissions = permissionIds !== undefined
+      ? await resolveValidPermissions(exists.name, permissionIds)
+      : null;
+    if (permissionIds !== undefined && nextPermissions === null) {
       return apiError('包含不可分配的权限', 400);
     }
+
+    const beforePermissions = (exists.rolePermissions ?? [])
+      .map((rp) => rp.permission)
+      .filter((p) => canAssignPermission(exists.name, p.code));
+    const permissionDiff = nextPermissions !== null
+      ? diffPermissions(beforePermissions, nextPermissions)
+      : null;
 
     return await prisma.$transaction(async (tx) => {
       // 先按读取时的版本抢占更新权，保证同一毫秒内的两次保存也只有一次能覆盖权限。
@@ -61,7 +83,16 @@ export async function PUT(
         actorId: actor.id, actorUsername: actor.username,
         action: permissionIds === undefined ? 'role.update' : 'role.permissions',
         targetType: 'role', targetId: roleId, targetLabel: exists.name,
-        detail: { permissionIds, description },
+        detail: permissionDiff
+          ? {
+              permissionIds,
+              description,
+              beforeCount: permissionDiff.beforeCount,
+              afterCount: permissionDiff.afterCount,
+              addedPermissions: permissionDiff.added,
+              removedPermissions: permissionDiff.removed,
+            }
+          : { description },
       }, tx);
       const updated = await tx.role.findUniqueOrThrow({ where: { id: roleId }, select: roleSelect });
       return apiSuccess(formatRole(updated), '更新成功');

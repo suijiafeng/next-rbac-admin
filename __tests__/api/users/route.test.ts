@@ -169,6 +169,37 @@ describe('POST /api/users', () => {
     expect(res.status).toBe(200);
   });
 
+  it('无权限分配目标角色时优先返回 403，即使同时传入停用状态也不先返回 400', async () => {
+    mockRoleFind.mockResolvedValueOnce({ id: 1, name: 'SUPER_ADMIN' });
+    const nonSuperRes = await POST(makePost({ username: 'u1', nickname: 'n1', status: 0, role: 'SUPER_ADMIN' }));
+    expect(nonSuperRes.status).toBe(403);
+
+    mockRequirePermission.mockResolvedValueOnce({ user: { ...ACTOR, temporaryAdmin: true } });
+    mockRoleFind.mockResolvedValueOnce({ id: 2, name: 'ADMIN' });
+    const tempAdminRes = await POST(makePost({ username: 'u2', nickname: 'n2', status: 0, role: 'ADMIN' }));
+    expect(tempAdminRes.status).toBe(403);
+    expect(mockUserCreate).not.toHaveBeenCalled();
+  });
+
+  it('停用状态不能直接创建 ADMIN 或 SUPER_ADMIN 账号，但可创建停用的 USER 账号', async () => {
+    mockRequirePermission.mockResolvedValue({ user: { ...ACTOR, role: 'SUPER_ADMIN' }, role: 'SUPER_ADMIN', permissions: [] });
+    mockRoleFind.mockResolvedValueOnce({ id: 2, name: 'ADMIN' });
+    const adminRes = await POST(makePost({ username: 'u1', nickname: 'n1', status: 0, role: 'ADMIN' }));
+    expect(adminRes.status).toBe(400);
+    expect((await adminRes.json()).message).toContain('停用');
+
+    mockRoleFind.mockResolvedValueOnce({ id: 1, name: 'SUPER_ADMIN' });
+    const superRes = await POST(makePost({ username: 'u2', nickname: 'n2', status: 0, role: 'SUPER_ADMIN' }));
+    expect(superRes.status).toBe(400);
+    expect(mockUserCreate).not.toHaveBeenCalled();
+    expect(mockWriteAuditLog).not.toHaveBeenCalled();
+
+    mockRoleFind.mockResolvedValueOnce({ id: 10, name: 'USER' });
+    const userRes = await POST(makePost({ username: 'u3', nickname: 'n3', status: 0, role: 'USER' }));
+    expect(userRes.status).toBe(200);
+    expect(mockUserCreate).toHaveBeenCalledOnce();
+  });
+
   it('成功创建用户并返回初始密码', async () => {
     const res = await POST(makePost({ username: 'newuser', nickname: 'New' }));
     expect(res.status).toBe(200);
