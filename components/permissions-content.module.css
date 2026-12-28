@@ -95,10 +95,21 @@
 }
 
 .permissionHeader {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-content: space-between;
+  align-items: baseline;
   padding-block: 12px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.scope {
+  font-size: 13px;
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
 }
 
 .moduleCard {
@@ -125,6 +136,23 @@
   width: 100%;
   min-height: 40px;
   overflow-wrap: anywhere;
+}
+
+.changed {
+  background: var(--bg-active);
+  border-radius: 4px;
+}
+
+.changeLabel {
+  display: inline-block;
+  margin-left: 8px;
+  color: var(--color-primary-active);
+  font-size: 12px;
+}
+
+:global(html[data-theme='dark']) .changeLabel,
+:global(html[data-theme='dark']) .pending {
+  color: #87baff;
 }
 
 .moduleCard input {

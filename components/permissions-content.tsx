@@ -80,6 +80,10 @@ const groupPermissionsByModule = (permissionList: PermissionItem[]) => {
   }, {});
 };
 
+function permissionSummary(role: RoleItem) {
+  return role.name.toUpperCase() === 'SUPER_ADMIN' ? '全部权限' : `${role.permissions.length} 项权限`;
+}
+
 const RoleCard = ({
   role,
   selected,
@@ -103,7 +107,7 @@ const RoleCard = ({
         <span className={styles.roleName}>{role.name}</span>
         {role.description && <span>{role.description}</span>}
         <span className={styles.mutedText}>
-          {system ? '系统角色' : '自定义'} · {role.permissions.length} 项权限 · {role.userCount} 名成员
+          {system ? '系统角色' : '自定义'} · {permissionSummary(role)} · {role.userCount} 名成员
           {dirty && <span className={styles.pending}> · 未保存</span>}
         </span>
       </button>
@@ -205,6 +209,7 @@ const PermissionsContent = () => {
   const checked = (id: number) => isSelectedSuperAdminRole || (edits?.[id] ?? assigned.has(id));
   const added = permissionList.filter(p => edits?.[p.id] === true);
   const removed = permissionList.filter(p => edits?.[p.id] === false);
+  const hasChanges = !isSelectedSuperAdminRole && (added.length > 0 || removed.length > 0);
 
   const setChecked = (items: PermissionItem[], value: boolean) => {
     if (!selectedRole || busy || isSelectedSuperAdminRole) return;
@@ -376,7 +381,17 @@ const PermissionsContent = () => {
           <Card
             variant="borderless"
             className={styles.fillCard}
-            title={<span className={styles.permissionHeader}>{selectedRole ? `${selectedRole.name} 的权限` : '权限配置'}</span>}
+            title={
+              <span className={styles.permissionHeader}>
+                <span>{selectedRole ? `${selectedRole.name} 的权限` : '权限配置'}</span>
+                {selectedRole && (
+                  <span className={styles.scope}>
+                    {selectedRole.userCount} 名成员 · {permissionSummary(selectedRole)}
+                    {hasChanges && ` → 保存后 ${assigned.size + added.length - removed.length} 项`}
+                  </span>
+                )}
+              </span>
+            }
           >
             {selectedRole && (
               <div>
@@ -412,12 +427,16 @@ const PermissionsContent = () => {
                           {modulePermissionList.map((permission) => (
                             <Col key={permission.id} xs={24} sm={12} md={8} lg={6}>
                               <Checkbox
-                                className={styles.permission}
+                                className={edits?.[permission.id] === undefined
+                                  ? styles.permission : `${styles.permission} ${styles.changed}`}
                                 checked={checked(permission.id)}
                                 disabled={isSelectedSuperAdminRole || busy}
                                 onChange={event => setChecked([permission], event.target.checked)}
                               >
                                 {permission.name}
+                                {edits?.[permission.id] !== undefined && (
+                                  <span className={styles.changeLabel}>{edits[permission.id] ? '新增' : '移除'}</span>
+                                )}
                                 <span className={styles.codeText}>{permission.code}</span>
                               </Checkbox>
                             </Col>
@@ -434,10 +453,10 @@ const PermissionsContent = () => {
                   </div>
                 )}
 
-                {(added.length > 0 || removed.length > 0) && !isSelectedSuperAdminRole && (
+                {hasChanges && (
                   <div className={styles.footerActions}>
                     <div className={styles.summary} aria-live="polite">
-                      <div>{selectedRole.name} · {selectedRole.userCount} 名成员</div>
+                      <div>{selectedRole.name} · 保存后应用于 {selectedRole.userCount} 名成员</div>
                       {!!added.length && <div>新增 {added.length} 项　{added.map(p => p.name).join('、')}</div>}
                       {!!removed.length && <div>移除 {removed.length} 项　{removed.map(p => p.name).join('、')}</div>}
                     </div>

@@ -77,13 +77,28 @@ function RoleDiff({ from, to }: { from: string; to: string }) {
   return <Space size={6} wrap>{roleLabel(from)}<ArrowRightOutlined />{roleLabel(to)}</Space>;
 }
 
+function PermissionChanges({ label, permissions }: { label: string; permissions: string[] }) {
+  if (!permissions.length) return null;
+  return (
+    <div className={styles.changes}>
+      <div className={styles.changeHeading}>
+        <span>{label}</span>
+        <span>{permissions.length} 项</span>
+      </div>
+      <ul className={styles.permissionList} aria-label={label}>
+        {permissions.map(name => <li key={name}>{name}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 function Impact({ from, to, roles }: { from: string; to: string; roles: RolePermissions }) {
   if (!roles[from] || !roles[to]) return <Text type="secondary">未读取到角色权限，请刷新后核对</Text>;
   const { added, removed } = roleChanges(from, to, roles);
   return (
     <>
-      {added.length > 0 && <div className={styles.line}><span>新增权限</span><span>{added.join('、')}</span></div>}
-      {removed.length > 0 && <div className={styles.line}><span>移除权限</span><span>{removed.join('、')}</span></div>}
+      <PermissionChanges label="新增权限" permissions={added} />
+      <PermissionChanges label="移除权限" permissions={removed} />
       {!added.length && !removed.length && <Text type="secondary">两个角色的权限配置相同</Text>}
       {to === 'USER' && <span className={styles.attention}>降为普通用户后，该账号的自定义角色也会移除</span>}
       {roles[to].includes(PERMISSIONS.TEMP_GRANT) && !roles[from].includes(PERMISSIONS.TEMP_GRANT) && (
